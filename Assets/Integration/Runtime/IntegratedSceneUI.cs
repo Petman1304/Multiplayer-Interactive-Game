@@ -73,7 +73,9 @@ namespace Getaway.Integration
         static Sprite shieldCircleSprite;
         static readonly Sprite[] shieldEdgeSprites = new Sprite[4];
         static float healGlowUntil;
-        public static void NotifyHealerPickup() => healGlowUntil = Time.unscaledTime + 1.15f;
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetHealerGlow() => healGlowUntil = 0f;
+        public static void NotifyHealerPickup() => healGlowUntil = Time.realtimeSinceStartup + 1.15f;
         void Awake() { game = GetComponent<IntegratedGetaway>(); game.NativeUI = true; }
         void Start() { BuildUI(); Refresh(); }
 
@@ -1223,7 +1225,7 @@ namespace Getaway.Integration
             hudRole.text = $"{role} / FIRST PERSON     {(input.CustomController ? "CUSTOM CONTROLLER" : "KEYBOARD + MOUSE TEST")}     ESC: SETTINGS";
             hudHint.text = debug ? "SOLO DEBUG / Tab: switch role / A-D: active role / Mouse: look or aim" : input.ViewingDriver ? "Watch traffic and listen to your navigator." : "A-D: balance / Mouse: aim 360 DEG / Click or Space: fire / R: reload";
             bool shieldActive = state.ShieldTime > 0;
-            bool showHealGlow = Time.unscaledTime < healGlowUntil;
+            bool showHealGlow = Time.realtimeSinceStartup < healGlowUntil;
             bool showShieldEdges = shieldActive && input.ViewingDriver;
             float edgePulse = .62f + (Mathf.Sin(Time.unscaledTime * 3f) + 1f) * .08f;
             foreach (var edge in shieldEdgeAccents)
@@ -1231,7 +1233,7 @@ namespace Getaway.Integration
                 edge.gameObject.SetActive(showShieldEdges || showHealGlow);
                 if (showHealGlow)
                 {
-                    float fade = Mathf.Clamp01((healGlowUntil - Time.unscaledTime) / 1.15f);
+                    float fade = Mathf.Clamp01((healGlowUntil - Time.realtimeSinceStartup) / 1.15f);
                     edge.color = new Color(.08f, 1f, .28f, edgePulse * fade);
                 }
                 else if (showShieldEdges) edge.color = new Color(.05f, .78f, 1f, edgePulse);

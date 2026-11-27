@@ -564,7 +564,20 @@ namespace Getaway.Integration
                 renderedThreatLanes[i] = fresh || snap ? threat.LaneOffset : Mathf.Lerp(renderedThreatLanes[i],threat.LaneOffset,blend);
                 var threatPose = route != null ? route.Sample(renderedThreatDistances[i]) : default;
                 Vector3 target = route != null ? threatPose.RelativeTo(routePose, renderedThreatLanes[i]) : new Vector3(threat.X + GetawayRules.RoadOffset(state.Distance, threat.Z), 0, threat.Z);
-                threatViews[i].rotation = route != null ? threatPose.Rotation : Quaternion.identity;
+                Quaternion roadRotation = route != null ? threatPose.Rotation : Quaternion.identity;
+                if (GetawayRules.IsPickup(threat.Kind))
+                {
+                    float phase = state.Elapsed * 2.4f + threat.Id * 1.73f;
+                    target += Vector3.up * (.12f + Mathf.Sin(phase) * .18f);
+                    threatViews[i].rotation = roadRotation * Quaternion.Euler(0, state.Elapsed * 72f + threat.Id * 37f, 0);
+                    float pulse = 1f + Mathf.Sin(phase * 1.35f) * .08f;
+                    threatViews[i].localScale = Vector3.one * pulse;
+                }
+                else
+                {
+                    threatViews[i].rotation = roadRotation;
+                    threatViews[i].localScale = Vector3.one;
+                }
                 threatViews[i].position = route != null || fresh || snap ? target : Vector3.Lerp(threatViews[i].position, target, blend);
             }
             bool driverView = input != null && input.ViewingDriver;
