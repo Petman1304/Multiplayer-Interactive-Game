@@ -9,20 +9,23 @@ See [environment authoring and acceptance results](Environment/README.md).
 
 Press Play manually, then choose **Solo Debug** on the main menu. One local host
 simulates both roles; no build or second client is required. It starts in the
-driver seat. **Tab** switches both POV and active controls.
+driver seat with an automatic shooter. **Tab** switches the player between seats;
+the unoccupied role is handled by a lightweight autopilot.
 
 | Role/action | Keyboard and mouse |
 | --- | --- |
-| Driver | A/D or arrows: steer through bends and dodge; mouse: look from seat |
-| Shooter | A/D or arrows: balance in the cargo bed; mouse: aim |
-| Shoot/reload | Hold left click or Space; R reloads; right mouse zooms |
+| Driver | A/D or arrows: steer through bends and dodge; mouse: look from seat. The automatic shooter balances, aims, fires at threats, and reloads. |
+| Shooter | A/D or arrows: balance in the cargo bed; mouse: aim. The automatic driver follows the route and steers through bends. |
+| Shoot/reload | Hold left click or Space; R reloads; right mouse zooms. |
 | Settings | Esc releases controls and mouse; simulation continues |
 | Performance capture | F8 starts/stops a manual ten-minute CSV capture in Editor/development builds |
 
-Inactive-role controls release; there is no partner bot. Leaving the driver during
-a bend can cause a crash, and leaving the shooter can cause a fall. Solo Debug
-rejects remote joins and bypasses readiness only for its own session. It does not
-verify actual network latency or synchronization.
+The automatic driver follows route curvature and recentres the truck. The
+automatic shooter tracks nearby traffic, barricades, and pursuing police, fires
+when a target is available, reloads when its magazine is empty, and balances on
+the roof. Solo Debug rejects remote joins and bypasses readiness only for its own
+session. Its autopilots are local test helpers; this mode does not verify actual
+network latency or synchronization.
 
 ## Two-player LAN test
 
@@ -47,6 +50,10 @@ Older v1/v2 clients are rejected because threat phases and full aiming require m
 Choose your role before connecting hardware. Select **Custom Controller**, enter
 `COM3` or `/dev/ttyACM0`, centre the device, and choose Connect Device. Close the
 Arduino Serial Monitor first. Port access uses normal OS permissions.
+
+Solo Debug preserves the selected Custom Controller mode. Its active seat selects
+the serial protocol: Driver reads steering at 9600 baud, Shooter reads gyro at
+115200 baud. Pressing Tab closes and reopens the selected port for the other seat.
 
 - Driver: **9600 baud**, one invariant-culture float plus newline. The full-range
   slider maps the change from neutral to full steering; default 1.57. Encoder

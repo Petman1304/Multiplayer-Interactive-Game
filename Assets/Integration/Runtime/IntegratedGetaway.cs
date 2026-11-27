@@ -32,7 +32,7 @@ namespace Getaway.Integration
         public void StartSoloDebug()
         {
             if (manager == null || manager.IsListening || connecting || manager.ShutdownInProgress) return;
-            input.ChangeMode(false); soloRequested = true; Connect(true);
+            soloRequested = true; Connect(true);
         }
         void Start()
         {
@@ -151,7 +151,8 @@ namespace Getaway.Integration
             if (connected && (state.Phase == RoundPhase.Playing || state.Phase == RoundPhase.Countdown))
             {
                 HUD(state);
-                if (session.SoloDebug.Value) GUI.Label(new Rect(30, 125, 1100, 36), "SOLO DEBUG · Tab: switch first-person role · A/D or arrows: active role · Mouse: look / aim", body);
+                if (session.SoloDebug.Value) GUI.Label(new Rect(30, 125, 1100, 36),
+                    "SOLO DEBUG · Tab: Driver (auto Shooter) / Shooter (auto Driver) · A/D: steer or balance · Mouse: aim · Click / Space: fire · R: reload", body);
                 if (MenuOpen)
                 {
                     GUILayout.BeginArea(new Rect(355, 95, 570, 535), card);

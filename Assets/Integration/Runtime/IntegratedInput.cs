@@ -34,6 +34,7 @@ namespace Getaway.Integration
         long sampleTime;
         float nextSend;
         bool calibrateNext;
+        bool reconnectDeviceForSoloRole;
         public bool HasFreshSample
         {
             get { lock (gate) return sampleTime != 0 && Age(sampleTime) < .5; }
@@ -47,6 +48,8 @@ namespace Getaway.Integration
             if (crew == null || crew.Role.Value == CrewRole.None) { SetStatus("Choose your role before connecting hardware."); return; }
             if (string.IsNullOrWhiteSpace(Port)) { SetStatus("Enter a serial port, e.g. COM3 or /dev/ttyACM0."); return; }
             bool shooter = crew.Role.Value == CrewRole.Shooter;
+            var session = IntegratedCrew.Session;
+            if (session != null && session.SoloDebug.Value) shooter = !DebugDriverCamera;
             string port = Port.Trim();
             stop = false; calibrateNext = true;
             reader = new Thread(() => ReadDevice(port, shooter)) { IsBackground = true, Name = "Getaway custom controller" };
@@ -115,6 +118,16 @@ namespace Getaway.Integration
                 DebugDriverCamera = !DebugDriverCamera;
                 crew.SendInput(0, 0, AimYaw, AimPitch, false);
                 nextSend = 0; Aiming = false;
+                if (CustomController && !string.IsNullOrWhiteSpace(Port))
+                {
+                    DisconnectDevice();
+                    reconnectDeviceForSoloRole = true;
+                }
+            }
+            if (reconnectDeviceForSoloRole)
+            {
+                DisconnectDevice();
+                if (reader == null) { reconnectDeviceForSoloRole = false; ConnectDevice(); }
             }
             bool active = session.State.Value.Phase == RoundPhase.Playing && Application.isFocused && !IntegratedGetaway.MenuOpen;
             Cursor.lockState = active ? CursorLockMode.Locked : CursorLockMode.None;
@@ -169,12 +182,77 @@ namespace Getaway.Integration
             bool driver = crew.Role.Value == CrewRole.Driver;
             if (session.SoloDebug.Value)
             {
-                // Exactly one role receives controls, matching its normal multiplayer input mapping.
-                float steering = ViewingDriver ? Mathf.Clamp(horizontal * SteeringSensitivity, -1, 1) : 0;
-                float walking = ViewingDriver ? 0 : horizontal;
-                crew.SendInput(steering, walking, AimYaw, AimPitch, !ViewingDriver && fire);
+                // Solo Debug assigns the player one seat. The unoccupied seat gets a lightweight local autopilot.
+                var state = session.State.Value;
+                float steering = 0, walking = 0, outputYaw = AimYaw, outputPitch = AimPitch;
+                bool outputFire = false;
+                if (ViewingDriver)
+                {
+                    steering = Mathf.Clamp(horizontal * SteeringSensitivity, -1, 1);
+                    (outputYaw, outputPitch, outputFire) = AutomatedShooterInput(session, state);
+                    walking = AutomatedShooterBalance(state);
+                    Aiming = outputFire;
+                }
+                else
+                {
+                    steering = AutomatedDriverSteering(state);
+                    walking = horizontal;
+                    outputFire = fire;
+                }
+                crew.SendInput(steering, walking, outputYaw, outputPitch, outputFire);
             }
             else crew.SendInput(driver ? Mathf.Clamp(horizontal * SteeringSensitivity, -1, 1) : 0, driver ? 0 : horizontal, AimYaw, AimPitch, fire);
+        }
+
+        static float AutomatedDriverSteering(RoundState state)
+        {
+            float curveDrift = 0;
+            var route = GetawayRules.Route;
+            if (route != null) curveDrift = RouteGeometry.CurveDrift(route, state.Distance, state.Speed);
+            return Mathf.Clamp((curveDrift - state.TruckX * 1.2f) / 8f, -1, 1);
+        }
+
+        static float AutomatedShooterBalance(RoundState state) =>
+            Mathf.Clamp((-state.RoofVelocity - state.RoofX * 1.2f) / 2.2f, -1, 1);
+
+        static (float yaw, float pitch, bool fire) AutomatedShooterInput(IntegratedCrew session, RoundState state)
+        {
+            if (state.Ammo == 0 && state.Reserve > 0 && state.ReloadTime <= 0) session.Reload();
+            float bestScore = float.PositiveInfinity, bestYaw = 0, bestPitch = 4;
+            bool found = false;
+            var route = GetawayRules.Route;
+            RoutePoint origin = default;
+            if (route != null) origin = route.Sample(state.Distance);
+            Vector3 muzzle = GetawayRules.Muzzle(state.TruckX, state.RoofX);
+            for (int i = 0; i < session.Threats.Count; i++)
+            {
+                var threat = session.Threats[i];
+                if (!threat.Active || threat.Kind == ThreatKind.Repair) continue;
+                Vector3 delta;
+                if (route != null)
+                {
+                    RoutePoint target = route.Sample(threat.RouteDistance);
+                    Vector3 relative = Quaternion.Inverse(origin.Rotation) * target.RelativeTo(origin, threat.LaneOffset);
+                    delta = new Vector3(relative.x - muzzle.x, GetawayRules.ThreatSize(threat.Kind).y * .45f - muzzle.y, relative.z - muzzle.z);
+                }
+                else
+                {
+                    Vector3 target = new Vector3(threat.X, GetawayRules.ThreatSize(threat.Kind).y * .45f, threat.Z);
+                    delta = target - muzzle;
+                }
+                float horizontal = new Vector2(delta.x, delta.z).magnitude;
+                float range = new Vector3(delta.x, delta.y, delta.z).magnitude;
+                if (range < 1 || range > 190 || Mathf.Abs(delta.x) > 35) continue;
+                float priority = range;
+                if (threat.Kind == ThreatKind.Police && threat.Phase == ThreatPhase.Pursuing) priority *= .65f;
+                if (priority >= bestScore) continue;
+                bestScore = priority;
+                bestYaw = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
+                bestPitch = Mathf.Atan2(delta.y, Mathf.Max(.01f, horizontal)) * Mathf.Rad2Deg;
+                found = true;
+            }
+            if (found && state.Ammo > 0 && state.ReloadTime <= 0) return (bestYaw, bestPitch, true);
+            return (found ? bestYaw : 0, found ? bestPitch : 4, false);
         }
         void OnDisable() { DisconnectDevice(); Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
     }
