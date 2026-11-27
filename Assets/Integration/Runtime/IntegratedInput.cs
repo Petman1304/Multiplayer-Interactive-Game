@@ -10,8 +10,11 @@ namespace Getaway.Integration
     /// <summary>One local device feeds the same validated network input path as keyboard testing.</summary>
     public class IntegratedInput : MonoBehaviour
     {
+        public static IntegratedInput Instance { get; private set; }
         public float SteeringSensitivity = 1;
         public bool CustomController;
+        [SerializeField] SoloDebugTuning soloDebugTuning;
+        public SoloDebugTuning Tuning => soloDebugTuning;
         public bool DebugDriverCamera { get; private set; } = true;
         public bool ViewingDriver => IntegratedCrew.Session != null && IntegratedCrew.Session.SoloDebug.Value
             ? DebugDriverCamera : IntegratedCrew.Local != null && IntegratedCrew.Local.Role.Value == CrewRole.Driver;
@@ -35,6 +38,7 @@ namespace Getaway.Integration
         float nextSend;
         bool calibrateNext;
         bool reconnectDeviceForSoloRole;
+        void Awake() { Instance = this; }
         public bool HasFreshSample
         {
             get { lock (gate) return sampleTime != 0 && Age(sampleTime) < .5; }
@@ -163,7 +167,8 @@ namespace Getaway.Integration
                     fire = !ViewingDriver && ((mouse != null && mouse.leftButton.isPressed) || (keys != null && keys.spaceKey.isPressed));
                     if (mouse != null && Cursor.lockState == CursorLockMode.Locked)
                     {
-                        Vector2 delta = mouse.delta.ReadValue() * MouseSensitivity * (Aiming ? .55f : 1);
+                        float aimScale = soloDebugTuning != null ? soloDebugTuning.MouseAimSensitivityMultiplier : 1f;
+                        Vector2 delta = mouse.delta.ReadValue() * MouseSensitivity * aimScale * (Aiming ? .55f : 1);
                         if (ViewingDriver)
                         {
                             DriverLookYaw = Mathf.Clamp(DriverLookYaw + delta.x, -85, 85);
@@ -188,36 +193,66 @@ namespace Getaway.Integration
                 bool outputFire = false;
                 if (ViewingDriver)
                 {
-                    steering = Mathf.Clamp(horizontal * SteeringSensitivity, -1, 1);
-                    (outputYaw, outputPitch, outputFire) = AutomatedShooterInput(session, state);
-                    walking = AutomatedShooterBalance(state);
+                    float driverInputScale = soloDebugTuning != null ? soloDebugTuning.DriverInputSensitivityMultiplier : 1f;
+                    steering = Mathf.Clamp(horizontal * SteeringSensitivity * driverInputScale, -1, 1);
+                    bool shooterEnabled = soloDebugTuning == null || soloDebugTuning.ShooterAutopilotEnabled;
+                    if (shooterEnabled)
+                    {
+                        (outputYaw, outputPitch, outputFire) = AutomatedShooterInput(session, state, soloDebugTuning);
+                        walking = AutomatedShooterBalance(state, soloDebugTuning) *
+                            (soloDebugTuning != null ? soloDebugTuning.ShooterBalanceInputMultiplier : 1f);
+                    }
                     Aiming = outputFire;
                 }
                 else
                 {
-                    steering = AutomatedDriverSteering(state);
-                    walking = horizontal;
+                    if (soloDebugTuning == null || soloDebugTuning.DriverAutopilotEnabled)
+                        steering = AutomatedDriverSteering(state, soloDebugTuning);
+                    float shooterInputScale = soloDebugTuning != null ? soloDebugTuning.ShooterBalanceInputMultiplier : 1f;
+                    walking = horizontal * shooterInputScale;
                     outputFire = fire;
                 }
                 crew.SendInput(steering, walking, outputYaw, outputPitch, outputFire);
             }
-            else crew.SendInput(driver ? Mathf.Clamp(horizontal * SteeringSensitivity, -1, 1) : 0, driver ? 0 : horizontal, AimYaw, AimPitch, fire);
+            else
+            {
+                float driverInputScale = soloDebugTuning != null ? soloDebugTuning.DriverInputSensitivityMultiplier : 1f;
+                float shooterInputScale = soloDebugTuning != null ? soloDebugTuning.ShooterBalanceInputMultiplier : 1f;
+                crew.SendInput(driver ? Mathf.Clamp(horizontal * SteeringSensitivity * driverInputScale, -1, 1) : 0,
+                    driver ? 0 : horizontal * shooterInputScale, AimYaw, AimPitch, fire);
+            }
         }
 
-        static float AutomatedDriverSteering(RoundState state)
+        static float AutomatedDriverSteering(RoundState state, SoloDebugTuning tuning)
         {
+            float curveCompensation = tuning != null ? tuning.DriverCurveCompensation : 1f;
+            float centeringGain = tuning != null ? tuning.DriverCenteringGain : 1.2f;
+            float authority = tuning != null ? Mathf.Max(.01f, tuning.DriverLateralAuthority) : 8f;
+            float maximum = tuning != null ? tuning.DriverMaximumSteering : 1f;
             float curveDrift = 0;
             var route = GetawayRules.Route;
             if (route != null) curveDrift = RouteGeometry.CurveDrift(route, state.Distance, state.Speed);
-            return Mathf.Clamp((curveDrift - state.TruckX * 1.2f) / 8f, -1, 1);
+            return Mathf.Clamp((curveDrift * curveCompensation - state.TruckX * centeringGain) / authority, -maximum, maximum);
         }
 
-        static float AutomatedShooterBalance(RoundState state) =>
-            Mathf.Clamp((-state.RoofVelocity - state.RoofX * 1.2f) / 2.2f, -1, 1);
-
-        static (float yaw, float pitch, bool fire) AutomatedShooterInput(IntegratedCrew session, RoundState state)
+        static float AutomatedShooterBalance(RoundState state, SoloDebugTuning tuning)
         {
-            if (state.Ammo == 0 && state.Reserve > 0 && state.ReloadTime <= 0) session.Reload();
+            float positionGain = tuning != null ? tuning.ShooterBalancePositionGain : 1.2f;
+            float velocityGain = tuning != null ? tuning.ShooterBalanceVelocityGain : 1f;
+            float authority = tuning != null ? Mathf.Max(.01f, tuning.ShooterBalanceAuthority) : 2.2f;
+            return Mathf.Clamp((-state.RoofVelocity * velocityGain - state.RoofX * positionGain) / authority, -1, 1);
+        }
+
+        static (float yaw, float pitch, bool fire) AutomatedShooterInput(IntegratedCrew session, RoundState state, SoloDebugTuning tuning)
+        {
+            bool autoReload = tuning == null || tuning.ShooterAutoReload;
+            bool autoFire = tuning == null || tuning.ShooterAutoFire;
+            if (autoReload && state.Ammo == 0 && state.Reserve > 0 && state.ReloadTime <= 0) session.Reload();
+            float minRange = tuning != null ? tuning.ShooterMinimumTargetRange : 1f;
+            float maxRange = tuning != null ? tuning.ShooterMaximumTargetRange : 190f;
+            float maxLateral = tuning != null ? tuning.ShooterMaximumLateralOffset : 35f;
+            float policePriority = tuning != null ? tuning.PursuingPolicePriority : .65f;
+            float aimHeight = tuning != null ? tuning.TargetAimHeightFraction : .45f;
             float bestScore = float.PositiveInfinity, bestYaw = 0, bestPitch = 4;
             bool found = false;
             var route = GetawayRules.Route;
@@ -233,27 +268,31 @@ namespace Getaway.Integration
                 {
                     RoutePoint target = route.Sample(threat.RouteDistance);
                     Vector3 relative = Quaternion.Inverse(origin.Rotation) * target.RelativeTo(origin, threat.LaneOffset);
-                    delta = new Vector3(relative.x - muzzle.x, GetawayRules.ThreatSize(threat.Kind).y * .45f - muzzle.y, relative.z - muzzle.z);
+                    delta = new Vector3(relative.x - muzzle.x, GetawayRules.ThreatSize(threat.Kind).y * aimHeight - muzzle.y, relative.z - muzzle.z);
                 }
                 else
                 {
-                    Vector3 target = new Vector3(threat.X, GetawayRules.ThreatSize(threat.Kind).y * .45f, threat.Z);
+                    Vector3 target = new Vector3(threat.X, GetawayRules.ThreatSize(threat.Kind).y * aimHeight, threat.Z);
                     delta = target - muzzle;
                 }
                 float horizontal = new Vector2(delta.x, delta.z).magnitude;
                 float range = new Vector3(delta.x, delta.y, delta.z).magnitude;
-                if (range < 1 || range > 190 || Mathf.Abs(delta.x) > 35) continue;
+                if (range < minRange || range > maxRange || Mathf.Abs(delta.x) > maxLateral) continue;
                 float priority = range;
-                if (threat.Kind == ThreatKind.Police && threat.Phase == ThreatPhase.Pursuing) priority *= .65f;
+                if (threat.Kind == ThreatKind.Police && threat.Phase == ThreatPhase.Pursuing) priority *= policePriority;
                 if (priority >= bestScore) continue;
                 bestScore = priority;
                 bestYaw = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
                 bestPitch = Mathf.Atan2(delta.y, Mathf.Max(.01f, horizontal)) * Mathf.Rad2Deg;
                 found = true;
             }
-            if (found && state.Ammo > 0 && state.ReloadTime <= 0) return (bestYaw, bestPitch, true);
+            if (found && autoFire && state.Ammo > 0 && state.ReloadTime <= 0) return (bestYaw, bestPitch, true);
             return (found ? bestYaw : 0, found ? bestPitch : 4, false);
         }
-        void OnDisable() { DisconnectDevice(); Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
+        void OnDisable()
+        {
+            DisconnectDevice(); Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+            if (Instance == this) Instance = null;
+        }
     }
 }

@@ -170,7 +170,11 @@ namespace Getaway.Integration
             float previousTruckX = simulation.TruckX;
             simulation.Steering = driverFresh ? driver.steer : 0;
             float previousLateral = simulation.LateralSpeed;
-            simulation.LateralSpeed = Mathf.MoveTowards(simulation.LateralSpeed, simulation.Steering * 8, dt * 22);
+            var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
+            float driverAuthority = tuning != null ? Mathf.Max(.01f, tuning.DriverLateralAuthority) : 8f;
+            float shooterAuthority = tuning != null ? Mathf.Max(.01f, tuning.ShooterBalanceAuthority) : 2.2f;
+            float fireInterval = GetawayRules.FireInterval * (tuning != null ? Mathf.Max(.1f, tuning.FireIntervalMultiplier) : 1f);
+            simulation.LateralSpeed = Mathf.MoveTowards(simulation.LateralSpeed, simulation.Steering * driverAuthority, dt * 22);
             float roadShift = route != null ? RouteGeometry.CurveDrift(route, simulation.Distance, simulation.Speed) * dt : GetawayRules.RoadOffset(simulation.Distance, simulation.Speed * dt);
             simulation.TruckX += simulation.LateralSpeed * dt - roadShift;
             float lateralLimit = route != null ? RouteGeometry.TruckLateralLimit(route, simulation.Distance) : GetawayRules.MaxTruckCenterX;
@@ -184,7 +188,7 @@ namespace Getaway.Integration
             float curvePush = route != null ? -Mathf.Clamp(route.Sample(simulation.Distance).Curvature * simulation.Speed * simulation.Speed, -14, 14) * .075f : 0;
             simulation.RoofVelocity -= jolt * .095f;
             simulation.RoofVelocity = Mathf.MoveTowards(simulation.RoofVelocity, curvePush, dt * 1.4f);
-            simulation.RoofX += ((shooterFresh ? shooter.walk : 0) * 2.2f + simulation.RoofVelocity) * dt;
+            simulation.RoofX += ((shooterFresh ? shooter.walk : 0) * shooterAuthority + simulation.RoofVelocity) * dt;
             float strain = Mathf.Abs(simulation.RoofX) > GetawayRules.RoofHalfWidth * .75f ? 20 : 0;
             simulation.Balance = Mathf.Clamp(simulation.Balance + dt * (strain > 0 ? -strain : 12) - Mathf.Abs(jolt) * .8f, 0, 100);
             if (Mathf.Abs(simulation.RoofX) > GetawayRules.RoofHalfWidth + .2f || simulation.Balance <= 0)
@@ -245,7 +249,7 @@ namespace Getaway.Integration
             simulation.Pursuit = Mathf.Clamp(simulation.Pursuit + dt * (policeClose ? 4 : -3), 0, 100);
             if (simulation.Phase == RoundPhase.Playing && simulation.Pursuit >= 100) Defeat(DefeatReason.Captured);
             if (simulation.Phase == RoundPhase.Playing && shooterFresh && shooter.fire && Time.unscaledTime >= shooter.nextShot)
-            { shooter.nextShot = Time.unscaledTime + GetawayRules.FireInterval; Shoot(); }
+            { shooter.nextShot = Time.unscaledTime + fireInterval; Shoot(); }
         }
         void SpawnScheduled(RouteDefinition route)
         {

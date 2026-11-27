@@ -27,6 +27,13 @@ the roof. Solo Debug rejects remote joins and bypasses readiness only for its ow
 session. Its autopilots are local test helpers; this mode does not verify actual
 network latency or synchronization.
 
+Persistent gameplay test parameters are stored in
+[`SoloDebugTuning.asset`](SoloDebugTuning.asset). Select it in the Unity Inspector.
+The shared control/simulation values (driver input sensitivity, mouse aim,
+shooter balance, lateral authority, and fire interval) apply in both LAN and Solo
+Debug. Driver/shooter autopilot toggles and targeting values only apply in Solo
+Debug. Use the same tuning asset/build on both LAN players for comparable tests.
+
 ## Two-player LAN test
 
 1. Manually run two instances, preferably one on each laptop after freeing memory.

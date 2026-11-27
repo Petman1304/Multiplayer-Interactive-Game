@@ -3683,6 +3683,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Getaway.Integration.IntegratedInput
   SteeringSensitivity: 1
   CustomController: 0
+  soloDebugTuning: {fileID: 11400000, guid: 2eb6a17b48d24563a71db3afe355cd69, type: 2}
   MouseSensitivity: 0.12
   Port: 
   SteeringFullScale: 1.57
