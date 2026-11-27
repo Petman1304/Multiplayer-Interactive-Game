@@ -18,6 +18,7 @@ MonoBehaviour:
   FireIntervalMultiplier: 2
   DriverLateralAuthority: 8
   ShooterBalanceAuthority: 2.2
+  ShieldDurationSeconds: 8
   DriverAutopilotEnabled: 1
   DriverCurveCompensation: 1
   DriverCenteringGain: 1.2

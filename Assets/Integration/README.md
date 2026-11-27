@@ -33,6 +33,7 @@ The shared control/simulation values (driver input sensitivity, mouse aim,
 shooter balance, lateral authority, and fire interval) apply in both LAN and Solo
 Debug. Driver/shooter autopilot toggles and targeting values only apply in Solo
 Debug. Use the same tuning asset/build on both LAN players for comparable tests.
+`ShieldDurationSeconds` is shared between multiplayer and Solo Debug; its default is 8 seconds.
 
 ## Two-player LAN test
 
@@ -49,8 +50,8 @@ Debug. Use the same tuning asset/build on both LAN players for comparable tests.
    returns the remaining host to the lobby; losing the host disconnects the client.
 
 Direct-IP LAN uses UDP 7777, with no Relay, matchmaking, or automatic discovery.
-Both instances must use the same route assets/build and v3 integration protocol.
-Older v1/v2 clients are rejected because threat phases and full aiming require matching serialization.
+Both instances must use the same route assets/build and v4 integration protocol.
+Older clients are rejected because synchronized round state now includes the shield timer.
 
 ## Primary custom controllers
 
@@ -88,7 +89,10 @@ pressure by 4/s within 45 m after their warning. Pressure falls by 3/s outside
 that condition, including bend quiet zones. Police never ram or periodically damage
 hull. Defeating police removes 20 pressure; outrunning them by 75 m for 5 s ends
 the chase. Pursuits last at most 30 s with a 12 s cooldown afterward. Repair packs
-restore one hull and add 24 reserve rounds (maximum 120). Magazine size is 12;
+restore one hull and add 24 reserve rounds (maximum 120). The Downtown route places
+a Shield Pack at 500 m; it blocks damage for the configured duration. Its numeric
+timer and radial progress appear at the bottom while active; cyan edge glow appears
+only in Driver view. Magazine size is 12;
 reload takes 1.8 s and empty magazines reload automatically when reserve remains.
 Defeat reasons are TruckDestroyed, Captured, and FellOff. There is no finite win
 condition, branching route selection, pedestrian simulation, or replay capture.
@@ -204,7 +208,7 @@ Play or builds. Runtime/Editor source compilation and pure checks passed: 480
 seed/circuit/speed candidates (404 reachable, 76 rejected), actual first-circuit
 lane-change admission, occupied budgets, cooldown/single-pursuer policy, quiet
 zones, expiration, four-second warning bounds, an impassable wall, rear shots,
-pursuit timeout/escape, yaw seams, v3 serialization, and allocation-free traffic
+pursuit timeout/escape, yaw seams, v4 serialization, and allocation-free traffic
 movement. Route seams, oriented collision/rays, keyboard curve control and zero
 route-sampling allocations also pass. Candidate checks cover three truck speed
 profiles and a 36 s horizon using conservative swept boxes and a sampled reachable

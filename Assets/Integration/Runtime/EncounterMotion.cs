@@ -91,7 +91,7 @@ namespace Getaway.Integration
                 for (int i=0;i<count;i++)
                 {
                     var obstacle=obstacles[i];
-                    if (!obstacle.Active || obstacle.Kind==ThreatKind.Repair || obstacle.Kind==ThreatKind.Police) continue;
+                    if (!obstacle.Active || GetawayRules.IsPickup(obstacle.Kind) || obstacle.Kind==ThreatKind.Police) continue;
                     var a=Predict(obstacle,before);var b=Predict(obstacle,time);
                     if (System.Math.Abs(b.RouteDistance-d)>30 && System.Math.Abs(a.RouteDistance-oldD)>30) continue;
                     var box=LocalBox(route.Sample(a.RouteDistance),origin,a.LaneOffset,GetawayRules.ThreatSize(a.Kind),Vector3.zero);

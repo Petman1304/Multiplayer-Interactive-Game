@@ -262,7 +262,7 @@ namespace Getaway.Integration
             for (int i = 0; i < session.Threats.Count; i++)
             {
                 var threat = session.Threats[i];
-                if (!threat.Active || threat.Kind == ThreatKind.Repair) continue;
+                if (!threat.Active || GetawayRules.IsPickup(threat.Kind)) continue;
                 Vector3 delta;
                 if (route != null)
                 {

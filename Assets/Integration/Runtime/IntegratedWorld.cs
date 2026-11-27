@@ -32,7 +32,7 @@ namespace Getaway.Integration
         readonly ThreatKind[] threatKinds = new ThreatKind[GetawayRules.ThreatSlots];
         readonly Transform[] chunks = new Transform[5];
         readonly Dictionary<Color, Material> materials = new();
-        readonly Transform[,] threatPool = new Transform[GetawayRules.ThreatSlots, 4];
+        readonly Transform[,] threatPool = new Transform[GetawayRules.ThreatSlots, 5];
         readonly Dictionary<GameObject, GameObject> artworkCache = new();
         readonly Dictionary<GameObject, Bounds> artworkBounds = new();
         readonly LineRenderer[] tracers = new LineRenderer[8], tracerCores = new LineRenderer[8];
@@ -404,6 +404,15 @@ namespace Getaway.Integration
                 Box("Cross vertical", root, new Vector3(0, .85f, -.77f), new Vector3(.2f, .8f, .04f), Color.white);
                 Box("Cross horizontal", root, new Vector3(0, .85f, -.8f), new Vector3(.8f, .2f, .04f), Color.white);
             }
+            else if (data.Kind == ThreatKind.ShieldPack)
+            {
+                Color shieldCyan = new Color(.02f, .82f, 1f);
+                Box("Shield pack", root, new Vector3(0, .72f, 0), new Vector3(1.9f, 1.4f, 1.9f), new Color(.02f, .58f, .82f), default, true);
+                Box("Shield emblem vertical", root, new Vector3(0, .76f, -.98f), new Vector3(.24f, .92f, .12f), Color.white, default, true);
+                Box("Shield emblem horizontal", root, new Vector3(0, .76f, -.99f), new Vector3(.92f, .24f, .13f), Color.white, default, true);
+                Shape(PrimitiveType.Cylinder, "Shield beacon", root, new Vector3(0, 1.9f, 0), new Vector3(.16f, .8f, .16f), shieldCyan, default, true);
+                Shape(PrimitiveType.Cylinder, "Shield halo", root, new Vector3(0, 2.34f, 0), new Vector3(.9f, .07f, .9f), shieldCyan, default, true);
+            }
             else if (data.Kind == ThreatKind.Barricade)
             {
                 BuildBarricadeThreat(root);
@@ -682,7 +691,7 @@ namespace Getaway.Integration
             {
                 var threat = session.Threats[i];
                 if (GetawayRules.Route != null) { threat.RouteDistance = renderedThreatDistances[i]; threat.LaneOffset = renderedThreatLanes[i]; }
-                if (threat.Active && threat.Kind != ThreatKind.Repair)
+                if (threat.Active && !GetawayRules.IsPickup(threat.Kind))
                 {
                     float hit; var route = GetawayRules.Route;
                     bool intersects = route != null ? RouteGeometry.Raycast(route, threat, renderedDistance, aimRay, out hit) : GetawayRules.ThreatBounds(GetawayRules.PresentedThreat(threat, session.State.Value.Distance)).IntersectRay(aimRay, out hit);

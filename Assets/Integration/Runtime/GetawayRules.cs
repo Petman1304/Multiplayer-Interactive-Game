@@ -6,7 +6,7 @@ namespace Getaway.Integration
 {
     public enum RoundPhase : byte { Lobby, Countdown, Playing, Wrecked }
     public enum CrewRole : byte { None, Driver, Shooter }
-    public enum ThreatKind : byte { Traffic, Barricade, Police, Repair }
+    public enum ThreatKind : byte { Traffic, Barricade, Police, Repair, ShieldPack }
 
     public enum DefeatReason : byte { None, TruckDestroyed, Captured, FellOff }
 
@@ -15,7 +15,7 @@ namespace Getaway.Integration
     {
         public RoundPhase Phase;
         public float Steering;
-        public float TruckX, LateralSpeed, Speed, RoofX, Yaw, Pitch, Countdown, Invulnerability, Elapsed;
+        public float TruckX, LateralSpeed, Speed, RoofX, Yaw, Pitch, Countdown, Invulnerability, ShieldTime, Elapsed;
         public double Distance;
         public int Hull, Score, Shots, Hits, Round, Ammo, Reserve, PoliceDefeated, RouteSeed;
         public float Balance, RoofVelocity, Pursuit, ReloadTime;
@@ -27,7 +27,7 @@ namespace Getaway.Integration
             s.SerializeValue(ref RouteSeed); s.SerializeValue(ref Steering);
             s.SerializeValue(ref Phase); s.SerializeValue(ref TruckX); s.SerializeValue(ref LateralSpeed);
             s.SerializeValue(ref Speed); s.SerializeValue(ref RoofX); s.SerializeValue(ref Yaw);
-            s.SerializeValue(ref Pitch); s.SerializeValue(ref Countdown); s.SerializeValue(ref Invulnerability);
+            s.SerializeValue(ref Pitch); s.SerializeValue(ref Countdown); s.SerializeValue(ref Invulnerability); s.SerializeValue(ref ShieldTime);
             s.SerializeValue(ref Elapsed); s.SerializeValue(ref Distance); s.SerializeValue(ref Hull);
             s.SerializeValue(ref Ammo); s.SerializeValue(ref Reserve); s.SerializeValue(ref PoliceDefeated);
             s.SerializeValue(ref Balance); s.SerializeValue(ref RoofVelocity); s.SerializeValue(ref Pursuit);
@@ -36,7 +36,7 @@ namespace Getaway.Integration
         }
         public bool Equals(RoundState o) => PoliceEvent == o.PoliceEvent && PoliceEventUntil == o.PoliceEventUntil && RouteSeed == o.RouteSeed && Steering == o.Steering && Phase == o.Phase && TruckX == o.TruckX && LateralSpeed == o.LateralSpeed &&
             Speed == o.Speed && RoofX == o.RoofX && Yaw == o.Yaw && Pitch == o.Pitch && Countdown == o.Countdown &&
-            Invulnerability == o.Invulnerability && Elapsed == o.Elapsed && Distance == o.Distance && Hull == o.Hull &&
+            Invulnerability == o.Invulnerability && ShieldTime == o.ShieldTime && Elapsed == o.Elapsed && Distance == o.Distance && Hull == o.Hull &&
             Ammo == o.Ammo && Reserve == o.Reserve && PoliceDefeated == o.PoliceDefeated && Balance == o.Balance && RoofVelocity == o.RoofVelocity && Pursuit == o.Pursuit && ReloadTime == o.ReloadTime && Defeat == o.Defeat && Score == o.Score && Shots == o.Shots && Hits == o.Hits && Round == o.Round;
     }
 
@@ -73,6 +73,7 @@ namespace Getaway.Integration
         public const int MaxHull = 5, ThreatSlots = 18;
         public const float RoadHalfWidth = 8f, RoofHalfWidth = 2.05f, FireInterval = .22f;
         public const int Magazine = 12;
+        public static bool IsPickup(ThreatKind kind) => kind == ThreatKind.Repair || kind == ThreatKind.ShieldPack;
         public static RouteDefinition Route => IntegratedWorld.Instance != null && IntegratedWorld.Instance.UseDowntownRoute ? IntegratedWorld.Instance.Route : null;
         // Complete Truck ver 1 bounds measured through the Editor, after uniform 0.4 conversion.
         public static readonly Vector3 TruckCollisionCenter = new Vector3(0, 1.893f, -2);
@@ -105,7 +106,7 @@ namespace Getaway.Integration
         public static Vector3 Muzzle(float truckX, float roofX) => new Vector3(truckX + roofX, DeckHeight + WeaponHeight, RearShooterSpawn.z + .7f);
         public static Vector3 Direction(float yaw, float pitch) => Quaternion.Euler(pitch, yaw, 0) * Vector3.forward;
         public static Vector3 ThreatSize(ThreatKind kind) => kind == ThreatKind.Barricade ? new Vector3(2.7f, 2.2f, 1.6f) :
-            kind == ThreatKind.Repair ? new Vector3(1.5f, 1.5f, 1.5f) : new Vector3(4, 2, 4);
+            IsPickup(kind) ? new Vector3(1.5f, 1.5f, 1.5f) : new Vector3(4, 2, 4);
         public static Bounds ThreatBounds(RoadThreat threat) => new Bounds(new Vector3(threat.X,
             ThreatSize(threat.Kind).y * .5f, threat.Z), ThreatSize(threat.Kind));
         public static bool CrossesTruck(RoadThreat threat, float previousZ, float truckX) => CrossesTruck(threat, previousZ, truckX, truckX);

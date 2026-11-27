@@ -19,7 +19,7 @@ extending corridor, not a closed loop returning to its starting building.
 `RoadThreat.RouteDistance` is absolute progress; `LaneOffset` is lateral position.
 The replicated RouteSeed selects repeatable encounter/visual variants. Legacy X/Z
 fields and the old 500 m formulas are only used by the explicit rollback mode.
-The v3 handshake rejects older integration clients; use matching asset builds.
+The v4 handshake rejects older integration clients; use matching asset builds.
 
 All authority geometry and the reticle sample the route. Shots transform into
 oriented threat-box space; collisions test both truck and threat box axes and
@@ -82,7 +82,7 @@ These explicit C# entry points are available without menu registration:
 - `DowntownArtAuthoring.Create()` rebuilds the six decorative prefabs/materials.
 - `DowntownRenderingAuthoring.Create()` rebuilds isolated renderer/quality/sky assets.
 - `DowntownVerification.Geometry()`, `.Pool()`, and `.Scene()` run edit-mode checks.
-- `LevelVerification.Run()` verifies moving encounters, scheduling, rear pursuit and v3 serialization.
+- `LevelVerification.Run()` verifies moving encounters, scheduling, rear pursuit and v4 serialization.
 - `DowntownPreview.Render(distance, driver, absolutePngPath, overhead)` creates a
   960x540 still in a temporary preview scene, then restores rendering settings.
 
