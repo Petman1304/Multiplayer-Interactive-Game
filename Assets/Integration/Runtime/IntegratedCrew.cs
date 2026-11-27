@@ -236,13 +236,13 @@ namespace Getaway.Integration
                 {
                     t.Active = false;
                     if (t.Kind == ThreatKind.Repair)
-                    { simulation.Hull = Mathf.Min(GetawayRules.MaxHull, simulation.Hull + 1); simulation.Reserve = Mathf.Min(120, simulation.Reserve + 24); simulation.Score += 25; PickupClientRpc(); }
+                    { simulation.Hull = Mathf.Min(GetawayRules.MaxHull, simulation.Hull + 1); simulation.Reserve = Mathf.Min(120, simulation.Reserve + 24); simulation.Score += 25; PickupClientRpc(true); }
                     else if (t.Kind == ThreatKind.ShieldPack)
                     {
                         float duration = IntegratedInput.Instance != null && IntegratedInput.Instance.Tuning != null
                             ? IntegratedInput.Instance.Tuning.ShieldDurationSeconds : 8f;
                         simulation.ShieldTime = Mathf.Max(simulation.ShieldTime, Mathf.Max(0, duration));
-                        simulation.Score += 25; PickupClientRpc();
+                        simulation.Score += 25; PickupClientRpc(false);
                     }
                     else if (simulation.ShieldTime <= 0) { Damage(); simulation.Pursuit += 12; }
                 }
@@ -336,8 +336,11 @@ namespace Getaway.Integration
             }
             ShotClientRpc(origin, origin + direction * nearest, hit >= 0, simulation.Distance);
         }
-        [ClientRpc] void PickupClientRpc()
-        { if (IntegratedWorld.Instance != null) IntegratedWorld.Instance.PlayPickup(); }
+        [ClientRpc] void PickupClientRpc(bool healerPack)
+        {
+            if (IntegratedWorld.Instance != null) IntegratedWorld.Instance.PlayPickup();
+            if (healerPack) IntegratedSceneUI.NotifyHealerPickup();
+        }
         [ClientRpc] void ShotClientRpc(Vector3 from, Vector3 to, bool hit, double anchorDistance)
         { if (IntegratedWorld.Instance != null) IntegratedWorld.Instance.ShowShot(from, to, hit, anchorDistance); }
     }
