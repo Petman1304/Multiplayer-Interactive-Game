@@ -792,6 +792,12 @@ MonoBehaviour:
     SpeedFraction: 0
     SignalSeconds: 0
     ChangeSeconds: 0
+  - Distance: 500
+    Kind: 6
+    Lane: 0
+    SpeedFraction: 0
+    SignalSeconds: 0
+    ChangeSeconds: 0
   - Distance: 690
     Kind: 5
     Lane: 0

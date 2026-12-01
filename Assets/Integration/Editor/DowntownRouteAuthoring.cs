@@ -50,6 +50,7 @@ public static class DowntownRouteAuthoring
         route.Encounters = new[] {
             new RouteEncounter { Distance = 200, Kind = EncounterKind.SlowTraffic },
             new RouteEncounter { Distance = 430, Kind = EncounterKind.BlockedLane },
+            new RouteEncounter { Distance = 500, Kind = EncounterKind.Shield },
             new RouteEncounter { Distance = 690, Kind = EncounterKind.LaneChange, SpeedFraction = .65f, SignalSeconds = 2, ChangeSeconds = 3 },
             new RouteEncounter { Distance = 900, Kind = EncounterKind.Recovery },
             new RouteEncounter { Distance = 980, Kind = EncounterKind.Police },

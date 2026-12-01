@@ -64,7 +64,7 @@ public static class LevelVerification
             for (int seed = 0; seed < 8; seed++) for (int circuit = 0; circuit < 3; circuit++)
                 for (int index = 0; index < route.Encounters.Length; index++)
                 {
-                    var e = route.Encounters[index]; if (e.Kind == EncounterKind.Police || e.Kind == EncounterKind.Recovery) continue;
+                    var e = route.Encounters[index]; if (e.Kind == EncounterKind.Police || e.Kind == EncounterKind.Recovery || e.Kind == EncounterKind.Shield) continue;
                     double at = circuit * route.Length + Math.Max(0, e.Distance - speed * 6);
                     int count = EncounterDirector.Count(e, circuit);
                     for (int part = 0; part < count; part++)
@@ -155,10 +155,10 @@ public static class LevelVerification
         var state = new RoundState { Yaw=-179, PoliceEvent=PursuitEvent.Escaped, PoliceEventUntil=12, RouteSeed=7919 };
         using(var writer=new FastBufferWriter(2048,Allocator.Temp))
         { writer.WriteNetworkSerializable(rear);writer.WriteNetworkSerializable(state);
-            using(var reader=new FastBufferReader(writer,Allocator.Temp)) {reader.ReadNetworkSerializable(out RoadThreat copy);reader.ReadNetworkSerializable(out RoundState copiedState);Check(copy.Equals(rear)&&copiedState.Equals(state),"v3 serialization");} }
+            using(var reader=new FastBufferReader(writer,Allocator.Temp)) {reader.ReadNetworkSerializable(out RoadThreat copy);reader.ReadNetworkSerializable(out RoundState copiedState);Check(copy.Equals(rear)&&copiedState.Equals(state),"v4 serialization");} }
         EncounterMotion.TrafficStep(ref traffic,.02f); long bytes=GC.GetAllocatedBytesForCurrentThread();
         for(int i=0;i<10000;i++) EncounterMotion.TrafficStep(ref traffic,.02f);
         Check(GC.GetAllocatedBytesForCurrentThread()==bytes,"traffic movement allocations");
-        return $"PASS: {admitted} reachable candidates / {rejected} conservatively rejected; lane changes={changing}, staggered={staggered}; warning, scheduler deferral/skip/budgets/cooldown, wall rejection, movement, pursuit, escape, yaw, rear shots, v3 serialization, zero traffic-step allocations; {clock.ElapsedMilliseconds}ms";
+        return $"PASS: {admitted} reachable candidates / {rejected} conservatively rejected; lane changes={changing}, staggered={staggered}; warning, scheduler deferral/skip/budgets/cooldown, wall rejection, movement, pursuit, escape, yaw, rear shots, v4 serialization, zero traffic-step allocations; {clock.ElapsedMilliseconds}ms";
     }
 }

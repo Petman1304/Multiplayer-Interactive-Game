@@ -21,6 +21,10 @@ namespace Getaway.Integration
         TMP_Text status, heading, headingShadow, roomInstructions, resultSummary, settingsStatus, modeLabel, volumeLabel, sensitivityLabel, rangeLabel;
         GameObject resultCard;
         TMP_Text hudStats, hudRole, hudHint, navigator, countdown, deviceWarning;
+        readonly Image[] shieldEdgeAccents = new Image[4];
+        Image shieldRingBackground, shieldRingProgress, shieldRingCore;
+        TMP_Text shieldTimerText, shieldRingLabel;
+        GameObject shieldOverlay;
                 GameObject turnBox;       // <-- Wadah kotak panah
         TMP_Text turnIndicator;   // <-- Teks simbol panah besar
 
@@ -67,6 +71,13 @@ namespace Getaway.Integration
         static readonly Color TextPrimary = new Color32(248, 250, 252, 255); // Putih Bersih (#F8FAFC)
         static readonly Color TextMuted = new Color32(148, 163, 184, 255);   // Muted Slate (#94A3B8)
         static readonly Color AmberAccent = new Color32(245, 158, 11, 255);  // Amber Gold (#F59E0B)
+        static Sprite shieldRingSprite;
+        static Sprite shieldCircleSprite;
+        static readonly Sprite[] shieldEdgeSprites = new Sprite[4];
+        static float healGlowUntil;
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetHealerGlow() => healGlowUntil = 0f;
+        public static void NotifyHealerPickup() => healGlowUntil = Time.realtimeSinceStartup + 1.15f;
         void Awake() { game = GetComponent<IntegratedGetaway>(); game.NativeUI = true; }
         void Start() { BuildUI(); Refresh(); }
 
@@ -332,6 +343,27 @@ namespace Getaway.Integration
             Color32 amberAccent = new Color32(245, 158, 11, 255);   // Kuning/Oranye (#F59E0B)
             Color32 slateLabel = new Color32(148, 163, 184, 255);   // Abu-biru bersih (#94A3B8)
             Color32 crispWhite = new Color32(248, 250, 252, 255);   // Putih tajam (#F8FAFC)
+
+            for (int edge = 0; edge < shieldEdgeAccents.Length; edge++)
+            {
+                var edgeObject = new GameObject($"Shield Cyan Edge {edge}", typeof(RectTransform), typeof(Image));
+                edgeObject.transform.SetParent(hud.transform, false);
+                var edgeRect = (RectTransform)edgeObject.transform;
+                switch (edge)
+                {
+                    case 0: edgeRect.anchorMin = Vector2.up; edgeRect.anchorMax = Vector2.one; edgeRect.pivot = new Vector2(.5f, 1); edgeRect.sizeDelta = new Vector2(0, 105); break;
+                    case 1: edgeRect.anchorMin = Vector2.zero; edgeRect.anchorMax = Vector2.right; edgeRect.pivot = new Vector2(.5f, 0); edgeRect.sizeDelta = new Vector2(0, 105); break;
+                    case 2: edgeRect.anchorMin = Vector2.zero; edgeRect.anchorMax = Vector2.up; edgeRect.pivot = new Vector2(0, .5f); edgeRect.sizeDelta = new Vector2(105, 0); break;
+                    default: edgeRect.anchorMin = Vector2.right; edgeRect.anchorMax = Vector2.one; edgeRect.pivot = new Vector2(1, .5f); edgeRect.sizeDelta = new Vector2(105, 0); break;
+                }
+                shieldEdgeAccents[edge] = edgeObject.GetComponent<Image>();
+                if (shieldEdgeSprites[edge] == null) shieldEdgeSprites[edge] = CreateShieldEdgeSprite(edge);
+                shieldEdgeAccents[edge].sprite = shieldEdgeSprites[edge];
+                shieldEdgeAccents[edge].color = new Color(.05f, .78f, 1f, .75f);
+                shieldEdgeAccents[edge].raycastTarget = false;
+                edgeObject.transform.SetAsFirstSibling();
+                edgeObject.SetActive(false);
+            }
 
             var panel = new GameObject("Instruments", typeof(RectTransform), typeof(Image)); panel.transform.SetParent(hud.transform, false);
             var rect = (RectTransform)panel.transform; rect.anchorMin = new Vector2(0, 1); rect.anchorMax = Vector2.one; rect.pivot = new Vector2(.5f, 1); rect.sizeDelta = new Vector2(-40, 88); rect.anchoredPosition = new Vector2(0, -16);
@@ -665,11 +697,11 @@ namespace Getaway.Integration
             hintBg.transform.SetParent(hud.transform, false);
             var hbgBottom = (RectTransform)hintBg.transform;
             hbgBottom.anchorMin = new Vector2(.5f, 0); hbgBottom.anchorMax = new Vector2(.5f, 0); hbgBottom.pivot = new Vector2(.5f, 0);
-            hbgBottom.sizeDelta = new Vector2(760, 32); hbgBottom.anchoredPosition = new Vector2(0, 58);
+            hbgBottom.sizeDelta = new Vector2(760, 32); hbgBottom.anchoredPosition = new Vector2(0, 112);
             hintBg.GetComponent<Image>().color = new Color32(15, 23, 42, 185);
             hintBg.GetComponent<Image>().raycastTarget = false;
 
-            hudHint = Text(hud.transform, "Controls", 15); var hint = hudHint.rectTransform; hint.anchorMin = new Vector2(0, 0); hint.anchorMax = new Vector2(1, 0); hint.pivot = new Vector2(.5f, 0); hint.sizeDelta = new Vector2(-50, 32); hint.anchoredPosition = new Vector2(0, 58);
+            hudHint = Text(hud.transform, "Controls", 15); var hint = hudHint.rectTransform; hint.anchorMin = new Vector2(0, 0); hint.anchorMax = new Vector2(1, 0); hint.pivot = new Vector2(.5f, 0); hint.sizeDelta = new Vector2(-50, 32); hint.anchoredPosition = new Vector2(0, 112);
             hudHint.fontStyle = FontStyles.Bold;
             hudHint.characterSpacing = 0.8f;
             hudHint.color = crispWhite;
@@ -679,6 +711,42 @@ namespace Getaway.Integration
             countdown.characterSpacing = 3f;
             countdown.color = amberAccent;
             deviceWarning = Text(hud.transform, "Device warning", 18); var warning = deviceWarning.rectTransform; warning.anchorMin = new Vector2(0, 0); warning.anchorMax = new Vector2(1, 0); warning.pivot = new Vector2(.5f, 0); warning.sizeDelta = new Vector2(-40, 65); warning.anchoredPosition = new Vector2(0, 15);
+
+            shieldOverlay = new GameObject("Shield Radial Overlay", typeof(RectTransform), typeof(Canvas),
+                typeof(UnityEngine.UI.CanvasScaler), typeof(UnityEngine.UI.GraphicRaycaster));
+            shieldOverlay.transform.SetParent(hud.transform.parent, false);
+            Stretch((RectTransform)shieldOverlay.transform);
+            var shieldCanvas = shieldOverlay.GetComponent<Canvas>();
+            shieldCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            shieldCanvas.overrideSorting = true;
+            shieldCanvas.sortingOrder = 250;
+            var shieldScaler = shieldOverlay.GetComponent<UnityEngine.UI.CanvasScaler>();
+            shieldScaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            shieldScaler.referenceResolution = new Vector2(1280, 720);
+            shieldScaler.matchWidthOrHeight = .5f;
+
+            shieldRingBackground = CreateShieldRing("Shield Timer Ring Background", shieldOverlay.transform,
+                new Color32(8, 47, 73, 230), 1f);
+            shieldRingBackground.type = Image.Type.Simple;
+            shieldRingProgress = CreateShieldRing("Shield Timer Ring Progress", shieldOverlay.transform,
+                new Color32(34, 211, 238, 255), 0f);
+            shieldRingProgress.sprite = GetShieldCircleSprite();
+            shieldRingCore = CreateShieldRing("Shield Timer Ring Core", shieldOverlay.transform,
+                new Color32(8, 47, 73, 255), 1f);
+            shieldRingCore.sprite = GetShieldCircleSprite();
+            shieldRingCore.type = Image.Type.Simple;
+            shieldRingCore.rectTransform.sizeDelta = new Vector2(74, 74);
+            shieldTimerText = Text(shieldOverlay.transform, "", 22);
+            PlaceBottomCenter(shieldTimerText.rectTransform, new Vector2(0, 83), new Vector2(70, 26));
+            shieldTimerText.fontStyle = FontStyles.Bold;
+            shieldTimerText.color = crispWhite;
+            shieldTimerText.gameObject.SetActive(false);
+            shieldRingLabel = Text(shieldOverlay.transform, "SHIELD", 9);
+            PlaceBottomCenter(shieldRingLabel.rectTransform, new Vector2(0, 28), new Vector2(62, 14));
+            shieldRingLabel.fontStyle = FontStyles.Bold;
+            shieldRingLabel.characterSpacing = 1f;
+            shieldRingLabel.color = new Color32(103, 232, 249, 255);
+
             var flash = new GameObject("Damage feedback", typeof(RectTransform), typeof(Image)); flash.transform.SetParent(hud.transform, false); damage = flash.GetComponent<Image>(); Stretch(damage.rectTransform); damage.raycastTarget = false; damage.color = Color.clear;
 
             // --- OVERLAY LAMPU SIRENE POLISI (MERAH-BIRU) ---
@@ -694,7 +762,87 @@ namespace Getaway.Integration
             Place(emergencyAlert.rectTransform, new Vector2(0, 0), new Vector2(850, 70));
             emergencyAlert.fontStyle = FontStyles.Bold;
             emergencyAlert.gameObject.SetActive(false);
+
+            foreach (var edge in shieldEdgeAccents) edge.transform.SetAsLastSibling();
+            shieldRingBackground.transform.SetAsLastSibling();
+            shieldRingProgress.transform.SetAsLastSibling();
+            shieldRingCore.transform.SetAsLastSibling();
+            shieldTimerText.transform.SetAsLastSibling();
+            shieldRingLabel.transform.SetAsLastSibling();
+            shieldOverlay.SetActive(false);
         
+        }
+
+        static Image CreateShieldRing(string objectName, Transform parent, Color color, float fill)
+        {
+            var ring = new GameObject(objectName, typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            ring.transform.SetParent(parent, false);
+            PlaceBottomCenter(ring.rectTransform, new Vector2(0, 48), new Vector2(96, 96));
+            if (shieldRingSprite == null) shieldRingSprite = CreateShieldRingSprite();
+            ring.sprite = shieldRingSprite;
+            ring.type = Image.Type.Filled;
+            ring.fillMethod = Image.FillMethod.Radial360;
+            ring.fillOrigin = (int)Image.Origin360.Top;
+            ring.fillClockwise = true;
+            ring.color = color;
+            ring.fillAmount = fill;
+            ring.raycastTarget = false;
+            return ring;
+        }
+
+        static Sprite CreateShieldRingSprite()
+        {
+            const int size = 128;
+            const float outerRadius = 61f, innerRadius = 50f;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            { name = "Shield Progress Ring", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float distance = Vector2.Distance(new Vector2(x + .5f, y + .5f), new Vector2(size * .5f, size * .5f));
+                    float outer = 1f - Mathf.SmoothStep(outerRadius - 1f, outerRadius + 1f, distance);
+                    float inner = Mathf.SmoothStep(innerRadius - 1f, innerRadius + 1f, distance);
+                    pixels[y * size + x] = new Color(1, 1, 1, Mathf.Min(outer, inner));
+                }
+            texture.SetPixels(pixels); texture.Apply(false, true);
+            return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100f);
+        }
+
+        static Sprite GetShieldCircleSprite()
+        {
+            if (shieldCircleSprite != null) return shieldCircleSprite;
+            const int size = 128;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            { name = "Shield Radial Fill", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float distance = Vector2.Distance(new Vector2(x + .5f, y + .5f), new Vector2(size * .5f, size * .5f));
+                    float alpha = 1f - Mathf.SmoothStep(62f, 64f, distance);
+                    pixels[y * size + x] = new Color(1, 1, 1, alpha);
+                }
+            texture.SetPixels(pixels); texture.Apply(false, true);
+            shieldCircleSprite = Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100f);
+            return shieldCircleSprite;
+        }
+
+        static Sprite CreateShieldEdgeSprite(int edge)
+        {
+            const int size = 64;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            { name = $"Shield Edge Gradient {edge}", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float t = edge == 0 ? (y + .5f) / size : edge == 1 ? 1f - (y + .5f) / size :
+                        edge == 2 ? 1f - (x + .5f) / size : (x + .5f) / size;
+                    pixels[y * size + x] = new Color(1, 1, 1, Mathf.Pow(Mathf.Clamp01(t), 2.2f) * .42f);
+                }
+            texture.SetPixels(pixels); texture.Apply(false, true);
+            return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100f);
         }
         void MakeSlider(Transform parent, Vector2 position, float min, float max, float value, UnityAction<float> changed)
         {
@@ -841,6 +989,8 @@ namespace Getaway.Integration
         }
         static void Place(RectTransform rect, Vector2 position, Vector2 size)
         { rect.localScale = Vector3.one; rect.localRotation = Quaternion.identity; rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f); rect.anchoredPosition = position; rect.sizeDelta = size; }
+        static void PlaceBottomCenter(RectTransform rect, Vector2 position, Vector2 size)
+        { rect.localScale = Vector3.one; rect.localRotation = Quaternion.identity; rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, 0); rect.anchoredPosition = position; rect.sizeDelta = size; }
         static void Stretch(RectTransform rect)
         { rect.localScale = Vector3.one; rect.localRotation = Quaternion.identity; rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero; }
         void Update()
@@ -858,6 +1008,7 @@ namespace Getaway.Integration
             bool visible = !live && !IntegratedGetaway.MenuOpen;
             main.SetActive(visible && !connected && !joining); join.SetActive(visible && !connected && joining); room.SetActive(visible && connected);
             settings.SetActive(IntegratedGetaway.MenuOpen); hud.SetActive(live && !IntegratedGetaway.MenuOpen); status.gameObject.SetActive(visible);
+            if (shieldOverlay != null && (!live || IntegratedGetaway.MenuOpen)) shieldOverlay.SetActive(false);
             bool idle = manager != null && !manager.IsListening && !manager.ShutdownInProgress;
             mainHost.interactable = mainClient.interactable = solo.interactable = connect.interactable = idle;
             var local = IntegratedCrew.Local;
@@ -1133,6 +1284,29 @@ namespace Getaway.Integration
 
             hudRole.text = $"{role} / FIRST PERSON     {(input.CustomController ? "CUSTOM CONTROLLER" : "KEYBOARD + MOUSE TEST")}     ESC: SETTINGS";
             hudHint.text = debug ? "SOLO DEBUG / Tab: switch role / A-D: active role / Mouse: look or aim" : input.ViewingDriver ? "Watch traffic and listen to your navigator." : "A-D: balance / Mouse: aim 360 DEG / Click or Space: fire / R: reload";
+            bool shieldActive = state.ShieldTime > 0;
+            bool showHealGlow = Time.realtimeSinceStartup < healGlowUntil;
+            bool showShieldEdges = shieldActive && input.ViewingDriver;
+            float edgePulse = .62f + (Mathf.Sin(Time.unscaledTime * 3f) + 1f) * .08f;
+            foreach (var edge in shieldEdgeAccents)
+            {
+                edge.gameObject.SetActive(showShieldEdges || showHealGlow);
+                if (showHealGlow)
+                {
+                    float fade = Mathf.Clamp01((healGlowUntil - Time.realtimeSinceStartup) / 1.15f);
+                    edge.color = new Color(.08f, 1f, .28f, edgePulse * fade);
+                }
+                else if (showShieldEdges) edge.color = new Color(.05f, .78f, 1f, edgePulse);
+            }
+            float shieldDuration = input.Tuning != null ? input.Tuning.ShieldDurationSeconds : 8f;
+            shieldRingProgress.fillAmount = shieldDuration > 0 ? Mathf.Clamp01(state.ShieldTime / shieldDuration) : 0f;
+            shieldRingBackground.gameObject.SetActive(shieldActive);
+            shieldRingProgress.gameObject.SetActive(shieldActive);
+            shieldRingCore.gameObject.SetActive(shieldActive);
+            shieldRingLabel.gameObject.SetActive(shieldActive);
+            shieldTimerText.text = shieldActive ? $"{state.ShieldTime:0.0}" : "";
+            shieldTimerText.gameObject.SetActive(shieldActive);
+            shieldOverlay.SetActive(shieldActive);
 
             bool isShooter = !input.ViewingDriver;
 

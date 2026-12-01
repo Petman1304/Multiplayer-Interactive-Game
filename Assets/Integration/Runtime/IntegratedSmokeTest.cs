@@ -70,7 +70,7 @@ namespace Getaway.Integration
                         float nearest = float.MaxValue;
                         foreach (var t in session.Threats)
                         {
-                            if (!t.Active || t.Kind == ThreatKind.Repair || t.Z < 8 || t.Z >= nearest) continue;
+                            if (!t.Active || GetawayRules.IsPickup(t.Kind) || t.Z < 8 || t.Z >= nearest) continue;
                             nearest = t.Z;
                             Vector3 center = route != null ? route.Sample(t.RouteDistance).RelativeTo(route.Sample(s.Distance), t.LaneOffset) + Vector3.up * (GetawayRules.ThreatSize(t.Kind).y * .5f) : GetawayRules.ThreatBounds(GetawayRules.PresentedThreat(t, s.Distance)).center;
                             Vector3 delta = center - origin;

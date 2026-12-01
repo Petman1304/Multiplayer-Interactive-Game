@@ -19,8 +19,9 @@ namespace Getaway.Integration
                 ? route.Encounters[index + 1].Distance : route.Length + route.Encounters[0].Distance);
             double local = state.Distance - circuit * route.Length;
             bool recovery = entry.Kind == EncounterKind.Recovery;
+            bool pickup = recovery || entry.Kind == EncounterKind.Shield;
             bool expired = state.Distance > System.Math.Min(anchor + 100, following - 55)
-                || (!recovery && local >= 1500);
+                || (!pickup && local >= 1500);
             if (!expired)
             {
                 int active = existingCount, obstacles = existingCount, trafficAhead = 0; bool chasing = false;
@@ -29,8 +30,8 @@ namespace Getaway.Integration
                     var t = admission[i]; chasing |= t.Kind == ThreatKind.Police;
                     if (t.Kind == ThreatKind.Traffic && t.RouteDistance > state.Distance) trafficAhead++;
                 }
-                bool suppressed = !recovery && route.NearBendBoundary(state.Distance);
-                suppressed |= !recovery && !police && Mathf.Abs(state.LateralSpeed - RouteGeometry.CurveDrift(route, state.Distance, state.Speed)) > 1;
+                bool suppressed = !pickup && route.NearBendBoundary(state.Distance);
+                suppressed |= !pickup && !police && Mathf.Abs(state.LateralSpeed - RouteGeometry.CurveDrift(route, state.Distance, state.Speed)) > 1;
                 suppressed |= police && (chasing || state.Elapsed < policeCooldownUntil || trafficAhead > 1);
                 suppressed |= chasing && (entry.Kind == EncounterKind.Staggered || entry.Kind == EncounterKind.LaneChange
                     || (entry.Kind == EncounterKind.SlowTraffic && trafficAhead >= 1) || entry.Kind == EncounterKind.BlockedLane);
@@ -47,7 +48,7 @@ namespace Getaway.Integration
                     // Reserve the entire lateral change corridor against other vehicles for its duration.
                     if (entry.Kind == EncounterKind.LaneChange)
                         for (int i = 0; i < obstacles; i++)
-                            if (admission[i].Kind != ThreatKind.Repair && admission[i].Kind != ThreatKind.Police
+                            if (!GetawayRules.IsPickup(admission[i].Kind) && admission[i].Kind != ThreatKind.Police
                                 && System.Math.Abs(admission[i].RouteDistance - wave[0].RouteDistance) < 60)
                                 reserved = false;
                     if (entry.Kind == EncounterKind.LaneChange && (route.NearBendBoundary(state.Distance + EncounterMotion.Travel(state.Speed, wave[0].SignalSeconds)))) reserved = false;
@@ -55,7 +56,7 @@ namespace Getaway.Integration
                     // A staggered wave must finish before the recovery stretch or following encounter.
                     bool fits = entry.Kind != EncounterKind.Staggered || wave[count - 1].RouteDistance + 10 <
                         System.Math.Min(circuit * route.Length + 1500, following - 25);
-                    bool safe = recovery || police || (fits && EncounterMotion.SafeWave(route, state.Distance,
+                    bool safe = pickup || police || (fits && EncounterMotion.SafeWave(route, state.Distance,
                         state.TruckX, state.Speed, admission, obstacles + count, 36, reachable, reachableNext));
                     if (safe && entry.Kind == EncounterKind.LaneChange && wave[0].Phase == ThreatPhase.Signalling)
                     {
@@ -99,7 +100,7 @@ namespace Getaway.Integration
                 if(at<state.Distance-100)at+=route.Length;
                 double remaining=at-state.Distance;
                 float reservation=authored.Kind==EncounterKind.Police ? 200 : 130;
-                if(authored.Kind!=EncounterKind.Recovery && authored.Kind!=EncounterKind.SlowTraffic
+                if(authored.Kind!=EncounterKind.Recovery && authored.Kind!=EncounterKind.Shield && authored.Kind!=EncounterKind.SlowTraffic
                     && remaining>=0 && remaining<reservation) return false;
             }
             float speed=Mathf.Clamp(state.Speed*.65f,14,28);
@@ -114,7 +115,7 @@ namespace Getaway.Integration
                 RouteDistance=state.Distance+lead,LaneOffset=lane,StartLane=lane,TargetLane=lane,Phase=ThreatPhase.Cruise};
             traffic.Z=lead;
             for(int i=0;i<existingCount;i++)
-                if(admission[i].Kind!=ThreatKind.Repair && admission[i].Kind!=ThreatKind.Police
+                if(!GetawayRules.IsPickup(admission[i].Kind) && admission[i].Kind!=ThreatKind.Police
                     && System.Math.Abs(admission[i].RouteDistance-traffic.RouteDistance)<55) return false;
             admission[existingCount]=traffic;
             return EncounterMotion.SafeWave(route,state.Distance,state.TruckX,state.Speed,admission,existingCount+1,36,reachable,reachableNext);
@@ -151,9 +152,10 @@ namespace Getaway.Integration
         }
         public static RoadThreat Threat(RouteDefinition route, int seed, long circuit, int index, int part)
         {
-            var encounter = route.Encounters[index]; int lane = Lane(seed, circuit, index);
+            var encounter = route.Encounters[index];
+            int lane = Lane(seed, circuit, index);
             if (encounter.Kind == EncounterKind.Staggered) { lane = lane < 0 ? -1 : 1; if (part > 0) lane = -lane; }
-            var kind = encounter.Kind == EncounterKind.Recovery ? ThreatKind.Repair : encounter.Kind == EncounterKind.Police ? ThreatKind.Police :
+            var kind = encounter.Kind == EncounterKind.Recovery ? ThreatKind.Repair : encounter.Kind == EncounterKind.Shield ? ThreatKind.ShieldPack : encounter.Kind == EncounterKind.Police ? ThreatKind.Police :
                 (encounter.Kind == EncounterKind.Staggered || encounter.Kind == EncounterKind.SlowTraffic || encounter.Kind == EncounterKind.LaneChange) ? ThreatKind.Traffic : ThreatKind.Barricade;
             return new RoadThreat { Active = true, Kind = kind, LaneOffset = lane * 5.2f,
                 RouteDistance = circuit * route.Length + encounter.Distance + part * 45,
@@ -168,7 +170,7 @@ namespace Getaway.Integration
             foreach (var e in route.Encounters)
             {
                 if (double.IsNaN(e.Distance) || double.IsInfinity(e.Distance) || e.Distance < 0 || e.Distance >= route.Length || e.Distance <= previous
-                    || e.Kind < EncounterKind.BlockedLane || e.Kind > EncounterKind.LaneChange
+                    || e.Kind < EncounterKind.BlockedLane || e.Kind > EncounterKind.Shield
                     || !GetawayRules.Finite(e.SpeedFraction) || e.SpeedFraction < 0 || e.SpeedFraction > 1
                     || !GetawayRules.Finite(e.SignalSeconds) || e.SignalSeconds < 0
                     || !GetawayRules.Finite(e.ChangeSeconds) || e.ChangeSeconds < 0)

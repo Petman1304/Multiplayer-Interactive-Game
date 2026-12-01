@@ -9,20 +9,31 @@ See [environment authoring and acceptance results](Environment/README.md).
 
 Press Play manually, then choose **Solo Debug** on the main menu. One local host
 simulates both roles; no build or second client is required. It starts in the
-driver seat. **Tab** switches both POV and active controls.
+driver seat with an automatic shooter. **Tab** switches the player between seats;
+the unoccupied role is handled by a lightweight autopilot.
 
 | Role/action | Keyboard and mouse |
 | --- | --- |
-| Driver | A/D or arrows: steer through bends and dodge; mouse: look from seat |
-| Shooter | A/D or arrows: balance in the cargo bed; mouse: aim |
-| Shoot/reload | Hold left click or Space; R reloads; right mouse zooms |
+| Driver | A/D or arrows: steer through bends and dodge; mouse: look from seat. The automatic shooter balances, aims, fires at threats, and reloads. |
+| Shooter | A/D or arrows: balance in the cargo bed; mouse: aim. The automatic driver follows the route and steers through bends. |
+| Shoot/reload | Hold left click or Space; R reloads; right mouse zooms. |
 | Settings | Esc releases controls and mouse; simulation continues |
 | Performance capture | F8 starts/stops a manual ten-minute CSV capture in Editor/development builds |
 
-Inactive-role controls release; there is no partner bot. Leaving the driver during
-a bend can cause a crash, and leaving the shooter can cause a fall. Solo Debug
-rejects remote joins and bypasses readiness only for its own session. It does not
-verify actual network latency or synchronization.
+The automatic driver follows route curvature and recentres the truck. The
+automatic shooter tracks nearby traffic, barricades, and pursuing police, fires
+when a target is available, reloads when its magazine is empty, and balances on
+the roof. Solo Debug rejects remote joins and bypasses readiness only for its own
+session. Its autopilots are local test helpers; this mode does not verify actual
+network latency or synchronization.
+
+Persistent gameplay test parameters are stored in
+[`SoloDebugTuning.asset`](SoloDebugTuning.asset). Select it in the Unity Inspector.
+The shared control/simulation values (driver input sensitivity, mouse aim,
+shooter balance, lateral authority, and fire interval) apply in both LAN and Solo
+Debug. Driver/shooter autopilot toggles and targeting values only apply in Solo
+Debug. Use the same tuning asset/build on both LAN players for comparable tests.
+`ShieldDurationSeconds` is shared between multiplayer and Solo Debug; its default is 8 seconds.
 
 ## Two-player LAN test
 
@@ -39,14 +50,18 @@ verify actual network latency or synchronization.
    returns the remaining host to the lobby; losing the host disconnects the client.
 
 Direct-IP LAN uses UDP 7777, with no Relay, matchmaking, or automatic discovery.
-Both instances must use the same route assets/build and v3 integration protocol.
-Older v1/v2 clients are rejected because threat phases and full aiming require matching serialization.
+Both instances must use the same route assets/build and v4 integration protocol.
+Older clients are rejected because synchronized round state now includes the shield timer.
 
 ## Primary custom controllers
 
 Choose your role before connecting hardware. Select **Custom Controller**, enter
 `COM3` or `/dev/ttyACM0`, centre the device, and choose Connect Device. Close the
 Arduino Serial Monitor first. Port access uses normal OS permissions.
+
+Solo Debug preserves the selected Custom Controller mode. Its active seat selects
+the serial protocol: Driver reads steering at 9600 baud, Shooter reads gyro at
+115200 baud. Pressing Tab closes and reopens the selected port for the other seat.
 
 - Driver: **9600 baud**, one invariant-culture float plus newline. The full-range
   slider maps the change from neutral to full steering; default 1.57. Encoder
@@ -74,7 +89,10 @@ pressure by 4/s within 45 m after their warning. Pressure falls by 3/s outside
 that condition, including bend quiet zones. Police never ram or periodically damage
 hull. Defeating police removes 20 pressure; outrunning them by 75 m for 5 s ends
 the chase. Pursuits last at most 30 s with a 12 s cooldown afterward. Repair packs
-restore one hull and add 24 reserve rounds (maximum 120). Magazine size is 12;
+restore one hull and add 24 reserve rounds (maximum 120). The Downtown route places
+a Shield Pack at 500 m; it blocks damage for the configured duration. Its numeric
+timer and radial progress appear at the bottom while active; cyan edge glow appears
+only in Driver view. Magazine size is 12;
 reload takes 1.8 s and empty magazines reload automatically when reserve remains.
 Defeat reasons are TruckDestroyed, Captured, and FellOff. There is no finite win
 condition, branching route selection, pedestrian simulation, or replay capture.
@@ -190,7 +208,7 @@ Play or builds. Runtime/Editor source compilation and pure checks passed: 480
 seed/circuit/speed candidates (404 reachable, 76 rejected), actual first-circuit
 lane-change admission, occupied budgets, cooldown/single-pursuer policy, quiet
 zones, expiration, four-second warning bounds, an impassable wall, rear shots,
-pursuit timeout/escape, yaw seams, v3 serialization, and allocation-free traffic
+pursuit timeout/escape, yaw seams, v4 serialization, and allocation-free traffic
 movement. Route seams, oriented collision/rays, keyboard curve control and zero
 route-sampling allocations also pass. Candidate checks cover three truck speed
 profiles and a 36 s horizon using conservative swept boxes and a sampled reachable

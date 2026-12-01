@@ -32,7 +32,7 @@ namespace Getaway.Integration
         public void StartSoloDebug()
         {
             if (manager == null || manager.IsListening || connecting || manager.ShutdownInProgress) return;
-            input.ChangeMode(false); soloRequested = true; Connect(true);
+            soloRequested = true; Connect(true);
         }
         void Start()
         {
@@ -55,7 +55,7 @@ namespace Getaway.Integration
         void Approve(NetworkManager.ConnectionApprovalRequest request, NetworkManager.ConnectionApprovalResponse response)
         {
             bool lobby = IntegratedCrew.Session == null || IntegratedCrew.Session.State.Value.Phase == RoundPhase.Lobby;
-            bool compatible = System.Text.Encoding.UTF8.GetString(request.Payload ?? Array.Empty<byte>()) == "getaway-integration-v3";
+            bool compatible = System.Text.Encoding.UTF8.GetString(request.Payload ?? Array.Empty<byte>()) == "getaway-integration-v4";
             bool debug = soloRequested || (IntegratedCrew.Session != null && IntegratedCrew.Session.SoloDebug.Value);
             bool available = manager.ConnectedClients.Count + reservations.Count < 2 && lobby && compatible && (!debug || request.ClientNetworkId == NetworkManager.ServerClientId);
             response.Approved = available; response.CreatePlayerObject = available; response.Pending = false;
@@ -86,7 +86,7 @@ namespace Getaway.Integration
             if (transport == null) { status = "UnityTransport is missing."; return; }
             reservations.Clear(); connecting = true; connectDeadline = Time.unscaledTime + 12;
             status = host ? "Creating lobby…" : "Connecting…";
-            manager.NetworkConfig.ConnectionData = System.Text.Encoding.UTF8.GetBytes("getaway-integration-v3");
+            manager.NetworkConfig.ConnectionData = System.Text.Encoding.UTF8.GetBytes("getaway-integration-v4");
             transport.SetConnectionData(string.IsNullOrWhiteSpace(address) ? "127.0.0.1" : address.Trim(), 7777, "0.0.0.0");
             try
             {
@@ -151,7 +151,8 @@ namespace Getaway.Integration
             if (connected && (state.Phase == RoundPhase.Playing || state.Phase == RoundPhase.Countdown))
             {
                 HUD(state);
-                if (session.SoloDebug.Value) GUI.Label(new Rect(30, 125, 1100, 36), "SOLO DEBUG · Tab: switch first-person role · A/D or arrows: active role · Mouse: look / aim", body);
+                if (session.SoloDebug.Value) GUI.Label(new Rect(30, 125, 1100, 36),
+                    "SOLO DEBUG · Tab: Driver (auto Shooter) / Shooter (auto Driver) · A/D: steer or balance · Mouse: aim · Click / Space: fire · R: reload", body);
                 if (MenuOpen)
                 {
                     GUILayout.BeginArea(new Rect(355, 95, 570, 535), card);
