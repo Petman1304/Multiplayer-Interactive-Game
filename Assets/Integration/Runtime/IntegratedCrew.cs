@@ -134,7 +134,7 @@ namespace Getaway.Integration
         void Damage()
         {
             if (simulation.Invulnerability > 0) return;
-            simulation.Hull--; simulation.Invulnerability = 1.5f; simulation.Speed *= .8f;
+            simulation.Hull--; simulation.Invulnerability = 0.45f; simulation.Speed *= .8f;
             if (simulation.Hull <= 0) Defeat(DefeatReason.TruckDestroyed);
         }
         void FixedUpdate()
@@ -177,8 +177,9 @@ namespace Getaway.Integration
             if (Mathf.Abs(simulation.TruckX) > lateralLimit)
             {
                 simulation.TruckX = Mathf.Clamp(simulation.TruckX, -lateralLimit, lateralLimit);
-                Damage(); simulation.Pursuit += dt * 12;
-                if (simulation.Phase == RoundPhase.Wrecked) return;
+                simulation.LateralSpeed = 0;
+                simulation.Speed = Mathf.Max(16f, simulation.Speed - dt * 8f);
+                simulation.Pursuit = Mathf.Min(100f, simulation.Pursuit + dt * 4f);
             }
             float jolt = simulation.LateralSpeed - previousLateral;
             float curvePush = route != null ? -Mathf.Clamp(route.Sample(simulation.Distance).Curvature * simulation.Speed * simulation.Speed, -14, 14) * .075f : 0;
@@ -197,6 +198,15 @@ namespace Getaway.Integration
             }
             simulation.Yaw = shooter.yaw; simulation.Pitch = shooter.pitch;
             simulation.Distance += simulation.Speed * dt;
+
+            if (route != null && DowntownSetDressing.CheckRoadObstacleHit(route, simulation.RouteSeed, previousDistance, simulation.Distance, previousTruckX, simulation.TruckX, out long hitTile, out int hitChild, out bool hitBarricade))
+            {
+                if (IntegratedWorld.Instance != null)
+                    IntegratedWorld.Instance.FlingStaticObstacle(hitTile, hitChild, hitBarricade, simulation.Speed);
+                Damage();
+                simulation.Pursuit = Mathf.Min(100f, simulation.Pursuit + 12f);
+                if (simulation.Phase == RoundPhase.Wrecked) return;
+            }
 
             simulation.Invulnerability = Mathf.Max(0, simulation.Invulnerability - dt);
             spawnIn -= dt; repairIn -= dt;
@@ -232,7 +242,12 @@ namespace Getaway.Integration
                     t.Active = false;
                     if (t.Kind == ThreatKind.Repair)
                     { simulation.Hull = Mathf.Min(GetawayRules.MaxHull, simulation.Hull + 1); simulation.Reserve = Mathf.Min(120, simulation.Reserve + 24); simulation.Score += 25; PickupClientRpc(); }
-                    else { Damage(); simulation.Pursuit += 12; }
+                    else
+                    {
+                        if (IntegratedWorld.Instance != null)
+                            IntegratedWorld.Instance.FlingThreatSlot(i, t.Kind, simulation.Speed);
+                        Damage(); simulation.Pursuit += 12;
+                    }
                 }
                 if (t.Z < -25) { t.Active = false; if (t.Kind != ThreatKind.Repair) simulation.Score += 5; }
                 Threats[i] = t;

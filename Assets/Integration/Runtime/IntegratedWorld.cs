@@ -154,29 +154,82 @@ namespace Getaway.Integration
                 }
                 else if (type == 2)
                 {
-                    // Traffic cone oranye terlempar
+                    // Traffic cone oranye terlempar (khusus tabrakan barikade)
                     Shape(PrimitiveType.Cylinder, "ConeBase", pieceGO.transform, Vector3.zero, new Vector3(.45f, .04f, .45f), dark);
                     Shape(PrimitiveType.Cylinder, "ConeBody", pieceGO.transform, new Vector3(0, .20f, 0), new Vector3(.32f, .22f, .32f), cone);
                     Shape(PrimitiveType.Cylinder, "ConeBand", pieceGO.transform, new Vector3(0, .34f, 0), new Vector3(.24f, .06f, .24f), white);
                 }
                 else
                 {
-                    // Serpihan puing beton / pecahan logam
-                    Box("Shard", pieceGO.transform, Vector3.zero, new Vector3(.40f, .28f, .45f), dark, new Vector3(15, 30, 45));
+                    // Serpihan logam / bumper / kaca kendaraan saat tabrakan mobil
+                    Color shardColor = (i & 1) == 0 ? new Color(.25f, .52f, .82f) : new Color(.78f, .84f, .92f);
+                    Box("VehicleShard", pieceGO.transform, Vector3.zero, new Vector3(.38f, .14f, .48f), shardColor, new Vector3(15, 30, 45));
                 }
                 pieceGO.SetActive(false);
                 debrisPool[i] = new DebrisPiece { Transform = pieceGO.transform, Active = false };
             }
         }
 
-        void SpawnCrashDebris(Vector3 origin, Vector3 forward, Vector3 right, float speed)
+        public static ThreatKind LastCrashKind = ThreatKind.Barricade;
+
+        struct KnockedVehicle
         {
-            crashPitchDip = 4.8f; // Hentakan moncong truk menukik ke bawah saat benturan
-            int count = 10;
+            public Transform View;
+            public Vector3 Position, Velocity, AngularVelocity;
+            public Quaternion Rotation;
+            public float Until;
+        }
+        readonly List<KnockedVehicle> knockedVehicles = new List<KnockedVehicle>();
+
+        public void FlingThreatSlot(int slot, ThreatKind kind, float truckSpeed)
+        {
+            LastCrashKind = kind;
+            if (slot >= 0 && slot < threatViews.Length && threatViews[slot] != null && truck != null)
+            {
+                if (kind == ThreatKind.Traffic || kind == ThreatKind.Police)
+                    FlingTransform(threatViews[slot], truck.forward, truck.right, truckSpeed, false);
+            }
+        }
+
+        public void FlingStaticObstacle(long tileIndex, int childIndex, bool isBarricade, float truckSpeed)
+        {
+            LastCrashKind = isBarricade ? ThreatKind.Barricade : ThreatKind.Police;
+            if (downtown == null || truck == null) return;
+            var target = downtown.GetAnchor(tileIndex, childIndex);
+            if (target != null) FlingTransform(target, truck.forward, truck.right, truckSpeed, isBarricade);
+        }
+
+        public void FlingTransform(Transform target, Vector3 truckForward, Vector3 truckRight, float truckSpeed, bool isBarricade)
+        {
+            if (target == null) return;
+            damageUntil = Time.unscaledTime + .5f;
+            crashPitchDip = isBarricade ? 4.2f : 6.5f;
+            float sideDir = Vector3.Dot(target.position - truck.position, truckRight) >= 0 ? 1f : -1f;
+            if (Mathf.Abs(Vector3.Dot(target.position - truck.position, truckRight)) < 0.3f) sideDir = (UnityEngine.Random.value > 0.5f) ? 1f : -1f;
+            Vector3 vel = truckForward * (truckSpeed * 0.85f + 12f) + truckRight * (sideDir * (isBarricade ? 11f : 14f)) + Vector3.up * (isBarricade ? 6.5f : 4.2f);
+            Vector3 ang = new Vector3(UnityEngine.Random.Range(-180f, 180f), sideDir * 320f, -sideDir * 260f);
+            knockedVehicles.Add(new KnockedVehicle
+            {
+                View = target,
+                Position = target.position,
+                Rotation = target.rotation,
+                Velocity = vel,
+                AngularVelocity = ang,
+                Until = Time.time + 0.95f
+            });
+        }
+
+        void SpawnCrashDebris(Vector3 origin, Vector3 forward, Vector3 right, float speed, bool isBarricade = true)
+        {
+            crashPitchDip = isBarricade ? 4.5f : 6.5f; // Hentakan moncong truk lebih berat saat menabrak mobil
+            int count = isBarricade ? 10 : 6;
             int spawned = 0;
             for (int i = 0; i < debrisPool.Length && spawned < count; i++)
             {
                 if (debrisPool[i].Active) continue;
+                int type = i % 4;
+                // Jika nabrak mobil (bukan barikade), JANGAN keluarkan papan kayu oranye-putih atau traffic cone!
+                if (!isBarricade && type != 3) continue;
                 var d = debrisPool[i];
                 d.Active = true;
                 d.Transform.position = origin + new Vector3(UnityEngine.Random.Range(-1.2f, 1.2f), UnityEngine.Random.Range(.2f, 1.1f), UnityEngine.Random.Range(-.6f, .6f));
@@ -197,6 +250,27 @@ namespace Getaway.Integration
 
         void UpdateDebris(float dt)
         {
+            for (int k = knockedVehicles.Count - 1; k >= 0; k--)
+            {
+                var kv = knockedVehicles[k];
+                if (kv.View == null || Time.time >= kv.Until)
+                {
+                    if (kv.View != null) kv.View.gameObject.SetActive(false);
+                    knockedVehicles.RemoveAt(k);
+                    continue;
+                }
+                kv.Velocity += Physics.gravity * 2.2f * dt;
+                kv.Position += kv.Velocity * dt;
+                if (kv.Position.y < 0.18f)
+                {
+                    kv.Position.y = 0.18f;
+                    kv.Velocity = new Vector3(kv.Velocity.x * 0.8f, -kv.Velocity.y * 0.25f, kv.Velocity.z * 0.8f);
+                }
+                kv.Rotation = kv.Rotation * Quaternion.Euler(kv.AngularVelocity * dt);
+                kv.View.gameObject.SetActive(true);
+                kv.View.SetPositionAndRotation(kv.Position, kv.Rotation);
+                knockedVehicles[k] = kv;
+            }
             for (int i = 0; i < debrisPool.Length; i++)
             {
                 if (!debrisPool[i].Active) continue;
@@ -543,7 +617,17 @@ namespace Getaway.Integration
             for (int i = 0; i < threatViews.Length; i++)
             {
                 bool active = session != null && i < session.Threats.Count && session.Threats[i].Active;
-                if (!active) { if (threatViews[i] != null) threatViews[i].gameObject.SetActive(false); continue; }
+                if (!active)
+                {
+                    if (threatViews[i] != null)
+                    {
+                        bool beingFlung = false;
+                        for (int k = 0; k < knockedVehicles.Count; k++)
+                            if (knockedVehicles[k].View == threatViews[i]) { beingFlung = true; break; }
+                        if (!beingFlung) threatViews[i].gameObject.SetActive(false);
+                    }
+                    continue;
+                }
                 var threat = session.Threats[i]; bool fresh = threatViews[i] == null || threatIds[i] != threat.Id || threatKinds[i] != threat.Kind;
                 if (fresh) BuildThreat(i, threat);
                 threatViews[i].gameObject.SetActive(true);
@@ -620,7 +704,7 @@ namespace Getaway.Integration
                 damageUntil = Time.unscaledTime + .5f;
                 // Titik benturan tepat di depan bumper depan truk:
                 Vector3 impactPoint = truck.position + truck.forward * 4.2f + Vector3.up * 0.8f;
-                SpawnCrashDebris(impactPoint, truck.forward, truck.right, state.Speed);
+                SpawnCrashDebris(impactPoint, truck.forward, truck.right, state.Speed, LastCrashKind == ThreatKind.Barricade);
             }
             lastHull = state.Hull;
             UpdateDebris(Time.deltaTime);

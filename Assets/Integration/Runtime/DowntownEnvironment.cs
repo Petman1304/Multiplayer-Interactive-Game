@@ -73,6 +73,15 @@ namespace Getaway.Integration
                 }
             }
         }
+        public Transform GetAnchor(long tileIndex, int childIndex)
+        {
+            int slot = (int)((tileIndex % PoolSize + PoolSize) % PoolSize);
+            var tile = tiles[slot];
+            if (tile == null || tile.Active < 0) return null;
+            var module = tile.Modules[tile.Active];
+            if (module == null || childIndex < 0 || childIndex >= module.Anchors.Length) return null;
+            return module.Anchors[childIndex];
+        }
         void OnDestroy()
         {
             foreach (var tile in tiles) if (tile != null && tile.Surface != null)
