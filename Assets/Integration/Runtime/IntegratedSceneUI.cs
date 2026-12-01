@@ -22,7 +22,8 @@ namespace Getaway.Integration
         GameObject resultCard;
         TMP_Text hudStats, hudRole, hudHint, navigator, countdown, deviceWarning;
         readonly Image[] shieldEdgeAccents = new Image[4];
-        Image shieldRingBackground, shieldRingProgress, shieldRingCore;
+        Image shieldRingBackground, shieldRingCore;
+        readonly TMP_Text[] shieldRingSegments = new TMP_Text[20];
         TMP_Text shieldTimerText, shieldRingLabel;
         GameObject shieldOverlay;
                 GameObject turnBox;       // <-- Wadah kotak panah
@@ -728,9 +729,6 @@ namespace Getaway.Integration
             shieldRingBackground = CreateShieldRing("Shield Timer Ring Background", shieldOverlay.transform,
                 new Color32(8, 47, 73, 230), 1f);
             shieldRingBackground.type = Image.Type.Simple;
-            shieldRingProgress = CreateShieldRing("Shield Timer Ring Progress", shieldOverlay.transform,
-                new Color32(34, 211, 238, 255), 0f);
-            shieldRingProgress.sprite = GetShieldCircleSprite();
             shieldRingCore = CreateShieldRing("Shield Timer Ring Core", shieldOverlay.transform,
                 new Color32(8, 47, 73, 255), 1f);
             shieldRingCore.sprite = GetShieldCircleSprite();
@@ -746,6 +744,23 @@ namespace Getaway.Integration
             shieldRingLabel.fontStyle = FontStyles.Bold;
             shieldRingLabel.characterSpacing = 1f;
             shieldRingLabel.color = new Color32(103, 232, 249, 255);
+
+            // Segment TMP mengitari timer sebagai indikator yang tetap terbaca pada semua renderer.
+            const int segmentCount = 20;
+            const float segmentRadius = 44f;
+            for (int i = 0; i < segmentCount; i++)
+            {
+                float angle = (90f - i * 360f / segmentCount) * Mathf.Deg2Rad;
+                var segment = Text(shieldOverlay.transform, "●", 14);
+                PlaceBottomCenter(segment.rectTransform,
+                    new Vector2(Mathf.Cos(angle) * segmentRadius, 87f + Mathf.Sin(angle) * segmentRadius),
+                    new Vector2(18f, 18f));
+                segment.alignment = TextAlignmentOptions.Center;
+                segment.fontStyle = FontStyles.Bold;
+                segment.color = new Color32(24, 72, 88, 255);
+                segment.raycastTarget = false;
+                shieldRingSegments[i] = segment;
+            }
 
             var flash = new GameObject("Damage feedback", typeof(RectTransform), typeof(Image)); flash.transform.SetParent(hud.transform, false); damage = flash.GetComponent<Image>(); Stretch(damage.rectTransform); damage.raycastTarget = false; damage.color = Color.clear;
 
@@ -765,10 +780,10 @@ namespace Getaway.Integration
 
             foreach (var edge in shieldEdgeAccents) edge.transform.SetAsLastSibling();
             shieldRingBackground.transform.SetAsLastSibling();
-            shieldRingProgress.transform.SetAsLastSibling();
             shieldRingCore.transform.SetAsLastSibling();
             shieldTimerText.transform.SetAsLastSibling();
             shieldRingLabel.transform.SetAsLastSibling();
+            foreach (var segment in shieldRingSegments) segment.transform.SetAsLastSibling();
             shieldOverlay.SetActive(false);
         
         }
@@ -1299,9 +1314,15 @@ namespace Getaway.Integration
                 else if (showShieldEdges) edge.color = new Color(.05f, .78f, 1f, edgePulse);
             }
             float shieldDuration = input.Tuning != null ? input.Tuning.ShieldDurationSeconds : 8f;
-            shieldRingProgress.fillAmount = shieldDuration > 0 ? Mathf.Clamp01(state.ShieldTime / shieldDuration) : 0f;
+            float shieldProgress = shieldDuration > 0 ? Mathf.Clamp01(state.ShieldTime / shieldDuration) : 0f;
+            float segmentProgress = shieldProgress * shieldRingSegments.Length;
+            for (int i = 0; i < shieldRingSegments.Length; i++)
+            {
+                float segmentFill = Mathf.Clamp01(segmentProgress - i);
+                shieldRingSegments[i].color = Color.Lerp(new Color32(24, 72, 88, 255),
+                    new Color32(34, 211, 238, 255), segmentFill);
+            }
             shieldRingBackground.gameObject.SetActive(shieldActive);
-            shieldRingProgress.gameObject.SetActive(shieldActive);
             shieldRingCore.gameObject.SetActive(shieldActive);
             shieldRingLabel.gameObject.SetActive(shieldActive);
             shieldTimerText.text = shieldActive ? $"{state.ShieldTime:0.0}" : "";
