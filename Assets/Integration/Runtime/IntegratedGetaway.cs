@@ -116,6 +116,7 @@ namespace Getaway.Integration
                 savedRound = session.State.Value.Round;
                 int score = session.State.Value.Score + (int)session.State.Value.Distance;
                 PlayerPrefs.SetInt("Getaway.Best", Mathf.Max(PlayerPrefs.GetInt("Getaway.Best", 0), score));
+                GetawayLeaderboard.RecordScore(PlayerName, score);
             }
         }
         void Styles()

@@ -20,6 +20,9 @@ namespace Getaway.Integration
         TMP_InputField nameField, addressField, portField;
         TMP_Text status, heading, headingShadow, roomInstructions, resultSummary, settingsStatus, modeLabel, volumeLabel, sensitivityLabel, rangeLabel;
         GameObject resultCard;
+        GameObject leaderboardPanel;
+        TMP_Text leaderboardRows;
+        bool leaderboardOpen;
         TMP_Text hudStats, hudRole, hudHint, navigator, countdown, deviceWarning;
         readonly Image[] shieldEdgeAccents = new Image[4];
         Image shieldRingBackground, shieldRingCore;
@@ -147,6 +150,7 @@ namespace Getaway.Integration
             mainClient = Existing(main, "client", "JOIN CREW", new Vector2(0, -70), () => joining = true);
             solo = Action(main.transform, "SOLO DEBUG", new Vector2(0, -150), () => { ReadFields(); game.StartSoloDebug(); });
             Action(main.transform, "SETTINGS", new Vector2(0, -230), () => game.OpenSettings());
+            Action(main.transform, "LEADERBOARD", new Vector2(0, -300), () => { ReadFields(); RefreshLeaderboard(); leaderboardOpen = true; });
             connect = Existing(join, "connect", "CONNECT", new Vector2(0, -35), () => { ReadFields(); game.Connect(false); });
             Action(join.transform, "BACK / CANCEL", new Vector2(0, -115), () => { if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening) game.Leave(); joining = false; });
             Action(join.transform, "SETTINGS", new Vector2(0, -195), () => game.OpenSettings());
@@ -204,9 +208,75 @@ namespace Getaway.Integration
                 setImg.raycastTarget = true; // Tangkap klik agar tidak tembus ke game
             }
             BuildSettings();
+            BuildLeaderboard(overlay.transform);
             hud = new GameObject("Survival HUD", typeof(RectTransform)); hud.transform.SetParent(overlay.transform, false); Stretch((RectTransform)hud.transform);
             BuildHUD();
             settings.SetActive(false); hud.SetActive(false);
+        }
+        void BuildLeaderboard(Transform parent)
+        {
+            leaderboardPanel = Screen(parent, "Leaderboard", null);
+            leaderboardPanel.GetComponent<Image>().color = new Color32(5, 8, 16, 245);
+
+            var card = new GameObject("LeaderboardCard", typeof(RectTransform), typeof(Image));
+            card.transform.SetParent(leaderboardPanel.transform, false);
+            Place((RectTransform)card.transform, Vector2.zero, new Vector2(840, 570));
+            card.GetComponent<Image>().color = new Color32(15, 23, 42, 250);
+
+            var border = new GameObject("LeaderboardBorder", typeof(RectTransform), typeof(GetawayButtonGraphic));
+            border.transform.SetParent(card.transform, false);
+            Stretch((RectTransform)border.transform);
+            var borderGraphic = border.GetComponent<GetawayButtonGraphic>();
+            borderGraphic.Top = borderGraphic.Bottom = Color.clear;
+            borderGraphic.Outline = new Color32(245, 158, 11, 210);
+            borderGraphic.raycastTarget = false;
+
+            var title = Text(card.transform, "LOCAL CREW LEADERBOARD", 28);
+            Place(title.rectTransform, new Vector2(0, 238), new Vector2(760, 42));
+            title.fontStyle = FontStyles.Bold;
+            title.characterSpacing = 1.5f;
+            title.color = new Color32(248, 250, 252, 255);
+            title.alignment = TextAlignmentOptions.Center;
+
+            var subtitle = Text(card.transform, "TOP 10 SCORES ON THIS DEVICE  /  SOLO DEBUG + LAN", 13);
+            Place(subtitle.rectTransform, new Vector2(0, 205), new Vector2(760, 24));
+            subtitle.color = TextMuted;
+            subtitle.alignment = TextAlignmentOptions.Center;
+
+            leaderboardRows = Text(card.transform, "", 20);
+            var rowsRect = leaderboardRows.rectTransform;
+            rowsRect.anchorMin = rowsRect.anchorMax = rowsRect.pivot = new Vector2(0, 1);
+            rowsRect.anchoredPosition = new Vector2(52, -125);
+            rowsRect.sizeDelta = new Vector2(736, 330);
+            leaderboardRows.alignment = TextAlignmentOptions.TopLeft;
+            leaderboardRows.fontStyle = FontStyles.Bold;
+            leaderboardRows.lineSpacing = 18f;
+            leaderboardRows.color = TextPrimary;
+
+            Action(card.transform, "BACK TO MENU", new Vector2(0, -238), () => leaderboardOpen = false, 280);
+            RefreshLeaderboard();
+            leaderboardPanel.SetActive(false);
+        }
+        void RefreshLeaderboard()
+        {
+            if (leaderboardRows == null) return;
+            var entries = GetawayLeaderboard.LoadTopScores();
+            if (entries.Count == 0)
+            {
+                leaderboardRows.text = "<color=#94A3B8>No scores yet.</color>\nComplete a run to enter the leaderboard.";
+                return;
+            }
+
+            string rows = "";
+            for (int i = 0; i < entries.Count; i++)
+            {
+                string name = string.IsNullOrWhiteSpace(entries[i].PlayerName) ? "Player" : entries[i].PlayerName;
+                name = name.Replace("<", "").Replace(">", "");
+                if (name.Length > 22) name = name.Substring(0, 22);
+                Color32 rankColor = i == 0 ? new Color32(245, 158, 11, 255) : new Color32(148, 163, 184, 255);
+                rows += $"<color=#{ColorUtility.ToHtmlStringRGB(rankColor)}>{i + 1:00}</color>    <color=#F8FAFC>{name}</color>    <color=#F59E0B>{entries[i].Points:N0} PTS</color>\n";
+            }
+            leaderboardRows.text = rows;
         }
         void FullScreen(GameObject screen, Sprite sharedBackground = null)
         {
@@ -1021,8 +1091,10 @@ namespace Getaway.Integration
             var phase = connected ? session.State.Value.Phase : RoundPhase.Lobby;
             bool live = connected && (phase == RoundPhase.Playing || phase == RoundPhase.Countdown);
             bool visible = !live && !IntegratedGetaway.MenuOpen;
-            main.SetActive(visible && !connected && !joining); join.SetActive(visible && !connected && joining); room.SetActive(visible && connected);
-            settings.SetActive(IntegratedGetaway.MenuOpen); hud.SetActive(live && !IntegratedGetaway.MenuOpen); status.gameObject.SetActive(visible);
+            if (connected) leaderboardOpen = false;
+            main.SetActive(visible && !connected && !joining && !leaderboardOpen); join.SetActive(visible && !connected && joining); room.SetActive(visible && connected);
+            leaderboardPanel.SetActive(visible && !connected && leaderboardOpen);
+            settings.SetActive(IntegratedGetaway.MenuOpen); hud.SetActive(live && !IntegratedGetaway.MenuOpen); status.gameObject.SetActive(visible && !leaderboardOpen);
             if (shieldOverlay != null && (!live || IntegratedGetaway.MenuOpen)) shieldOverlay.SetActive(false);
             bool idle = manager != null && !manager.IsListening && !manager.ShutdownInProgress;
             mainHost.interactable = mainClient.interactable = solo.interactable = connect.interactable = idle;
@@ -1157,8 +1229,9 @@ namespace Getaway.Integration
                 string defeatLabel = result.Defeat == DefeatReason.TruckDestroyed ? "TRUCK DESTROYED"
                     : result.Defeat == DefeatReason.Captured ? "CAPTURED BY POLICE"
                     : result.Defeat == DefeatReason.FellOff ? "CREW FELL OFF" : result.Defeat.ToString().ToUpperInvariant();
+                int finalPoints = result.Score + (int)result.Distance;
                 resultSummary.text = $"<color=#FBBF24><size=25>{defeatLabel}</size></color>\n" +
-                    $"<color=#FFFFFF>{result.Distance:0} m   |   {result.Elapsed:0} seconds   |   <color=#FBBF24>{result.Score} PTS</color></color>\n" +
+                    $"<color=#FFFFFF>{result.Distance:0} m   |   {result.Elapsed:0} seconds   |   <color=#FBBF24>{finalPoints:N0} PTS</color></color>\n" +
                     $"<color=#E2E8F0><size=19>{result.PoliceDefeated} police defeated   |   {result.Hits} hits from {result.Shots} shots</size></color>";
             }
             string crew = "";
