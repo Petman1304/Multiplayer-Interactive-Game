@@ -30,12 +30,16 @@ network latency or synchronization.
 Persistent gameplay test parameters are stored in
 [`SoloDebugTuning.asset`](SoloDebugTuning.asset). Select it in the Unity Inspector.
 The shared control/simulation values (driver input sensitivity, mouse aim,
-shooter balance, lateral authority, and fire interval) apply in both LAN and Solo
+shooter balance, lateral authority, fire interval, and truck speed ramp) apply in both LAN and Solo
 Debug. Driver/shooter autopilot toggles and targeting values only apply in Solo
 Debug. Use the same tuning asset/build on both LAN players for comparable tests.
 `ShieldDurationSeconds` is shared between multiplayer and Solo Debug; its default is 8 seconds.
 `PolicePursuitGainPerSecond` controls how quickly the Police meter rises while a police car
 is pursuing close behind; it is shared between multiplayer and Solo Debug and defaults to 6 points per second.
+`PoliceDefeatPursuitReduction` controls how many pursuit points are removed when the shooter destroys a police car; it is shared between multiplayer and Solo Debug and defaults to 20 points.
+`PoliceSpawnCooldownSeconds` controls how long after a round starts or the previous police car leaves before another police car appears. Lower values create more frequent pursuit encounters. It is shared between multiplayer and Solo Debug and defaults to 30 seconds.
+`AmbientTrafficSpawnIntervalSeconds` sets the minimum seconds between ambient AI traffic cars that the driver must avoid; lower values create denser traffic. It applies to multiplayer and Solo Debug. Safety checks can delay a spawn, and authored route encounters keep their configured timing. The default is 6 seconds.
+`TruckSpeedRampRate` sets how quickly the truck's target speed rises during a round, in speed units per second. Higher values reach the existing 42-unit speed cap sooner; it is shared between multiplayer and Solo Debug and defaults to 0.065.
 
 ## Two-player LAN test
 
