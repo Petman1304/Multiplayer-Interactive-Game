@@ -7,7 +7,7 @@ namespace Getaway.Integration
     [Serializable]
     public sealed class GetawayLeaderboardEntry
     {
-        public string PlayerName;
+        public string TeamName;
         public int Points;
     }
 
@@ -17,10 +17,11 @@ namespace Getaway.Integration
         public List<GetawayLeaderboardEntry> Entries = new List<GetawayLeaderboardEntry>();
     }
 
-    /// <summary>Stores the ten highest local scores so the board works offline and over LAN.</summary>
+    /// <summary>Stores the ten highest local crew-pair scores so the board works offline and over LAN.</summary>
     public static class GetawayLeaderboard
     {
-        const string SaveKey = "Getaway.Leaderboard.v1";
+        const string SaveKey = "Getaway.Leaderboard.Pairs.v2";
+        const string LegacySaveKey = "Getaway.Leaderboard.v1";
         public const int MaxEntries = 10;
 
         public static List<GetawayLeaderboardEntry> LoadTopScores()
@@ -34,29 +35,43 @@ namespace Getaway.Integration
                 : new List<GetawayLeaderboardEntry>();
             entries.RemoveAll(entry => entry == null);
             entries.Sort((a, b) => b.Points.CompareTo(a.Points));
+            if (entries.Count > MaxEntries)
+            {
+                entries.RemoveRange(MaxEntries, entries.Count - MaxEntries);
+                Save(entries);
+            }
             return entries;
         }
 
         /// <returns>1-based rank if the score enters the top ten; otherwise 0.</returns>
-        public static int RecordScore(string playerName, int points)
+        public static int RecordScore(string teamName, int points)
         {
             if (points <= 0) return 0;
 
             var entries = LoadTopScores();
-            var entry = new GetawayLeaderboardEntry
-            {
-                PlayerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : playerName.Trim(),
-                Points = points
-            };
+            teamName = string.IsNullOrWhiteSpace(teamName) ? "Crew" : teamName.Trim();
+            var entry = new GetawayLeaderboardEntry { TeamName = teamName, Points = points };
             entries.Add(entry);
             entries.Sort((a, b) => b.Points.CompareTo(a.Points));
 
             int rank = entries.IndexOf(entry) + 1;
             if (entries.Count > MaxEntries) entries.RemoveRange(MaxEntries, entries.Count - MaxEntries);
 
+            Save(entries);
+            return rank <= MaxEntries ? rank : 0;
+        }
+
+        static void Save(List<GetawayLeaderboardEntry> entries)
+        {
             PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(new GetawayLeaderboardSave { Entries = entries }));
             PlayerPrefs.Save();
-            return rank <= MaxEntries ? rank : 0;
+        }
+
+        public static void Reset()
+        {
+            PlayerPrefs.DeleteKey(SaveKey);
+            PlayerPrefs.DeleteKey(LegacySaveKey);
+            PlayerPrefs.Save();
         }
     }
 }

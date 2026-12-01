@@ -21,6 +21,7 @@ namespace Getaway.Integration
         TMP_Text status, heading, headingShadow, roomInstructions, resultSummary, settingsStatus, modeLabel, volumeLabel, sensitivityLabel, rangeLabel;
         GameObject resultCard;
         GameObject leaderboardPanel;
+        GameObject leaderboardResetConfirmation;
         TMP_Text leaderboardRows;
         bool leaderboardOpen;
         TMP_Text hudStats, hudRole, hudHint, navigator, countdown, deviceWarning;
@@ -199,7 +200,8 @@ namespace Getaway.Integration
             if (backGraphic != null) { backGraphic.Outline = new Color(1f, 0.4f, 0.4f); backGraphic.SetVerticesDirty(); }
             var overlay = Canvas("Integration overlay", 100);
             status = Text(overlay.transform, "Session status", 19);
-            Place(status.rectTransform, new Vector2(0, -315), new Vector2(1000, 60));
+            Place(status.rectTransform, new Vector2(0, 145), new Vector2(1000, 28));
+            status.alignment = TextAlignmentOptions.Center;
             settings = Screen(overlay.transform, "Settings", null);
             var setImg = settings.GetComponent<Image>();
             if (setImg != null)
@@ -238,7 +240,7 @@ namespace Getaway.Integration
             title.color = new Color32(248, 250, 252, 255);
             title.alignment = TextAlignmentOptions.Center;
 
-            var subtitle = Text(card.transform, "TOP 10 SCORES ON THIS DEVICE  /  SOLO DEBUG + LAN", 13);
+            var subtitle = Text(card.transform, "TOP 10 CREWS ON THIS DEVICE  /  SOLO DEBUG + LAN", 13);
             Place(subtitle.rectTransform, new Vector2(0, 205), new Vector2(760, 24));
             subtitle.color = TextMuted;
             subtitle.alignment = TextAlignmentOptions.Center;
@@ -253,7 +255,41 @@ namespace Getaway.Integration
             leaderboardRows.lineSpacing = 18f;
             leaderboardRows.color = TextPrimary;
 
-            Action(card.transform, "BACK TO MENU", new Vector2(0, -238), () => leaderboardOpen = false, 280);
+            Action(card.transform, "RESET SCORES", new Vector2(-170, -238), () => leaderboardResetConfirmation.SetActive(true), 220);
+            Action(card.transform, "BACK TO MENU", new Vector2(170, -238), () => leaderboardOpen = false, 220);
+
+            leaderboardResetConfirmation = new GameObject("LeaderboardResetConfirmation", typeof(RectTransform), typeof(Image));
+            leaderboardResetConfirmation.transform.SetParent(leaderboardPanel.transform, false);
+            Stretch((RectTransform)leaderboardResetConfirmation.transform);
+            var confirmationImage = leaderboardResetConfirmation.GetComponent<Image>();
+            confirmationImage.color = new Color32(5, 8, 16, 225);
+            confirmationImage.raycastTarget = true;
+
+            var confirmationCard = new GameObject("ConfirmationCard", typeof(RectTransform), typeof(Image));
+            confirmationCard.transform.SetParent(leaderboardResetConfirmation.transform, false);
+            Place((RectTransform)confirmationCard.transform, Vector2.zero, new Vector2(600, 260));
+            confirmationCard.GetComponent<Image>().color = new Color32(15, 23, 42, 255);
+
+            var confirmationTitle = Text(confirmationCard.transform, "RESET LEADERBOARD?", 25);
+            Place(confirmationTitle.rectTransform, new Vector2(0, 62), new Vector2(540, 40));
+            confirmationTitle.fontStyle = FontStyles.Bold;
+            confirmationTitle.color = TextPrimary;
+            confirmationTitle.alignment = TextAlignmentOptions.Center;
+
+            var confirmationMessage = Text(confirmationCard.transform, "All entries in this leaderboard on this device will be erased.", 15);
+            Place(confirmationMessage.rectTransform, new Vector2(0, 18), new Vector2(540, 32));
+            confirmationMessage.color = TextMuted;
+            confirmationMessage.alignment = TextAlignmentOptions.Center;
+
+            Action(confirmationCard.transform, "CANCEL", new Vector2(-130, -65),
+                () => leaderboardResetConfirmation.SetActive(false), 210);
+            Action(confirmationCard.transform, "CONFIRM RESET", new Vector2(130, -65), () =>
+            {
+                GetawayLeaderboard.Reset();
+                RefreshLeaderboard();
+                leaderboardResetConfirmation.SetActive(false);
+            }, 210);
+            leaderboardResetConfirmation.SetActive(false);
             RefreshLeaderboard();
             leaderboardPanel.SetActive(false);
         }
@@ -270,7 +306,7 @@ namespace Getaway.Integration
             string rows = "";
             for (int i = 0; i < entries.Count; i++)
             {
-                string name = string.IsNullOrWhiteSpace(entries[i].PlayerName) ? "Player" : entries[i].PlayerName;
+                string name = string.IsNullOrWhiteSpace(entries[i].TeamName) ? "Crew" : entries[i].TeamName;
                 name = name.Replace("<", "").Replace(">", "");
                 if (name.Length > 22) name = name.Substring(0, 22);
                 Color32 rankColor = i == 0 ? new Color32(245, 158, 11, 255) : new Color32(148, 163, 184, 255);
@@ -1092,9 +1128,12 @@ namespace Getaway.Integration
             bool live = connected && (phase == RoundPhase.Playing || phase == RoundPhase.Countdown);
             bool visible = !live && !IntegratedGetaway.MenuOpen;
             if (connected) leaderboardOpen = false;
-            main.SetActive(visible && !connected && !joining && !leaderboardOpen); join.SetActive(visible && !connected && joining); room.SetActive(visible && connected);
+            bool showMainMenu = visible && !connected && !joining && !leaderboardOpen;
+            main.SetActive(showMainMenu); join.SetActive(visible && !connected && joining); room.SetActive(visible && connected);
             leaderboardPanel.SetActive(visible && !connected && leaderboardOpen);
             settings.SetActive(IntegratedGetaway.MenuOpen); hud.SetActive(live && !IntegratedGetaway.MenuOpen); status.gameObject.SetActive(visible && !leaderboardOpen);
+            status.rectTransform.anchoredPosition = showMainMenu ? new Vector2(0, 145) : new Vector2(0, -315);
+            status.rectTransform.sizeDelta = showMainMenu ? new Vector2(1000, 28) : new Vector2(1000, 60);
             if (shieldOverlay != null && (!live || IntegratedGetaway.MenuOpen)) shieldOverlay.SetActive(false);
             bool idle = manager != null && !manager.IsListening && !manager.ShutdownInProgress;
             mainHost.interactable = mainClient.interactable = solo.interactable = connect.interactable = idle;

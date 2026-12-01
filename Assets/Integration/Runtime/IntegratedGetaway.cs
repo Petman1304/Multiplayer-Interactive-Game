@@ -19,6 +19,7 @@ namespace Getaway.Integration
         string address = "127.0.0.1", status = "Host a game or enter your partner's LAN address.";
         bool connecting, stylesReady;
         float connectDeadline;
+        IntegratedCrew leaderboardSession;
         int savedRound = -1;
         readonly HashSet<ulong> reservations = new();
         GUIStyle title, subtitle, body, small, button, field, card, stat;
@@ -111,13 +112,48 @@ namespace Getaway.Integration
                 if (IntegratedCrew.Local.Role.Value == CrewRole.None) IntegratedCrew.Local.Choose(CrewRole.Shooter);
                 else { soloRequested = false; session.BeginRound(); }
             }
-            if (session != null && session.State.Value.Phase == RoundPhase.Wrecked && savedRound != session.State.Value.Round)
+            if (session != leaderboardSession)
+            {
+                leaderboardSession = session;
+                savedRound = -1;
+            }
+            if (session == null)
+            {
+                savedRound = -1;
+            }
+            else if (session.State.Value.Phase != RoundPhase.Wrecked)
+            {
+                savedRound = -1;
+            }
+            else if (savedRound != session.State.Value.Round)
             {
                 savedRound = session.State.Value.Round;
                 int score = session.State.Value.Score + (int)session.State.Value.Distance;
                 PlayerPrefs.SetInt("Getaway.Best", Mathf.Max(PlayerPrefs.GetInt("Getaway.Best", 0), score));
-                GetawayLeaderboard.RecordScore(PlayerName, score);
+                GetawayLeaderboard.RecordScore(GetCrewPairName(session), score);
             }
+        }
+        static string GetCrewPairName(IntegratedCrew session)
+        {
+            if (session.SoloDebug.Value)
+            {
+                string soloName = IntegratedCrew.Local != null
+                    ? IntegratedCrew.Local.DisplayName.Value.ToString()
+                    : PlayerName;
+                return $"{soloName} + AUTO";
+            }
+
+            string driver = null, shooter = null;
+            foreach (var member in IntegratedCrew.Members)
+            {
+                if (!member.IsSpawned) continue;
+                string name = member.DisplayName.Value.ToString();
+                if (member.Role.Value == CrewRole.Driver) driver = name;
+                else if (member.Role.Value == CrewRole.Shooter) shooter = name;
+            }
+            if (string.IsNullOrWhiteSpace(driver)) driver = "Driver";
+            if (string.IsNullOrWhiteSpace(shooter)) shooter = "Shooter";
+            return $"{driver} + {shooter}";
         }
         void Styles()
         {
