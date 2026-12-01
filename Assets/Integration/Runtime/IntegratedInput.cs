@@ -27,6 +27,9 @@ namespace Getaway.Integration
         public string DeviceStatus { get { lock (gate) return deviceStatus; } }
         public bool Aiming { get; private set; }
         public float AimYaw { get; private set; }
+        float aimTurnOffset;
+        public float AimCameraYaw => GetawayRules.NormalizeYaw(AimYaw + aimTurnOffset);
+        float ShooterHorizontalDirection => Mathf.Cos(AimCameraYaw * Mathf.Deg2Rad) < 0 ? -1f : 1f;
         public float AimPitch { get; private set; } = 4;
         readonly object gate = new();
         Thread reader;
@@ -182,6 +185,8 @@ namespace Getaway.Integration
                     }
                 }
             }
+            aimTurnOffset = Mathf.MoveTowardsAngle(aimTurnOffset,
+                Aiming && !ViewingDriver ? 180f : 0f, 720f * Time.unscaledDeltaTime);
             if (Time.unscaledTime < nextSend) return;
             nextSend = Time.unscaledTime + .04f;
             bool driver = crew.Role.Value == CrewRole.Driver;
@@ -189,7 +194,7 @@ namespace Getaway.Integration
             {
                 // Solo Debug assigns the player one seat. The unoccupied seat gets a lightweight local autopilot.
                 var state = session.State.Value;
-                float steering = 0, walking = 0, outputYaw = AimYaw, outputPitch = AimPitch;
+                float steering = 0, walking = 0, outputYaw = AimCameraYaw, outputPitch = AimPitch;
                 bool outputFire = false;
                 if (ViewingDriver)
                 {
@@ -209,7 +214,7 @@ namespace Getaway.Integration
                     if (soloDebugTuning == null || soloDebugTuning.DriverAutopilotEnabled)
                         steering = AutomatedDriverSteering(state, soloDebugTuning);
                     float shooterInputScale = soloDebugTuning != null ? soloDebugTuning.ShooterBalanceInputMultiplier : 1f;
-                    walking = horizontal * shooterInputScale;
+                    walking = horizontal * shooterInputScale * ShooterHorizontalDirection;
                     outputFire = fire;
                 }
                 crew.SendInput(steering, walking, outputYaw, outputPitch, outputFire);
@@ -219,7 +224,8 @@ namespace Getaway.Integration
                 float driverInputScale = soloDebugTuning != null ? soloDebugTuning.DriverInputSensitivityMultiplier : 1f;
                 float shooterInputScale = soloDebugTuning != null ? soloDebugTuning.ShooterBalanceInputMultiplier : 1f;
                 crew.SendInput(driver ? Mathf.Clamp(horizontal * SteeringSensitivity * driverInputScale, -1, 1) : 0,
-                    driver ? 0 : horizontal * shooterInputScale, AimYaw, AimPitch, fire);
+                    driver ? 0 : horizontal * shooterInputScale * ShooterHorizontalDirection,
+                    AimCameraYaw, AimPitch, fire);
             }
         }
 

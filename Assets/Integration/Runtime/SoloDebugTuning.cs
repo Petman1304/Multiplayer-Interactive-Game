@@ -14,6 +14,7 @@ namespace Getaway.Integration
         [Min(.01f)] public float DriverLateralAuthority = 8f;
         [Min(.01f)] public float ShooterBalanceAuthority = 2.2f;
         [Min(0)] public float ShieldDurationSeconds = 8f;
+        [Min(0)] public float PolicePursuitGainPerSecond = 6f;
 
         [Header("Driver autopilot")]
         public bool DriverAutopilotEnabled = true;

@@ -44,7 +44,7 @@ namespace Getaway.Integration
             t.EscapeTime = t.Z < -75 ? t.EscapeTime + dt : 0;
             if (t.EscapeTime >= 5 || t.Age >= 30)
             { t.Active = false; return t.EscapeTime >= 5 ? PursuitEvent.Escaped : PursuitEvent.Withdrawn; }
-            if (t.Phase == ThreatPhase.Approach && t.Age >= 2 && t.Z >= -45 && !route.NearBendBoundary(distance))
+            if (t.Phase == ThreatPhase.Approach && t.Age >= 2 && t.Z >= -45)
             { t.Phase = ThreatPhase.Pursuing; return PursuitEvent.Pursuing; }
             return PursuitEvent.None;
         }

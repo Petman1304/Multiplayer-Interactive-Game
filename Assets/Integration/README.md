@@ -34,6 +34,8 @@ shooter balance, lateral authority, and fire interval) apply in both LAN and Sol
 Debug. Driver/shooter autopilot toggles and targeting values only apply in Solo
 Debug. Use the same tuning asset/build on both LAN players for comparable tests.
 `ShieldDurationSeconds` is shared between multiplayer and Solo Debug; its default is 8 seconds.
+`PolicePursuitGainPerSecond` controls how quickly the Police meter rises while a police car
+is pursuing close behind; it is shared between multiplayer and Solo Debug and defaults to 6 points per second.
 
 ## Two-player LAN test
 

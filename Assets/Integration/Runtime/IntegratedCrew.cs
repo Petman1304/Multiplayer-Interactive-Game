@@ -174,6 +174,7 @@ namespace Getaway.Integration
             float driverAuthority = tuning != null ? Mathf.Max(.01f, tuning.DriverLateralAuthority) : 8f;
             float shooterAuthority = tuning != null ? Mathf.Max(.01f, tuning.ShooterBalanceAuthority) : 2.2f;
             float fireInterval = GetawayRules.FireInterval * (tuning != null ? Mathf.Max(.1f, tuning.FireIntervalMultiplier) : 1f);
+            float policePursuitGain = tuning != null ? Mathf.Max(0, tuning.PolicePursuitGainPerSecond) : 6f;
             simulation.LateralSpeed = Mathf.MoveTowards(simulation.LateralSpeed, simulation.Steering * driverAuthority, dt * 22);
             float roadShift = route != null ? RouteGeometry.CurveDrift(route, simulation.Distance, simulation.Speed) * dt : GetawayRules.RoadOffset(simulation.Distance, simulation.Speed * dt);
             simulation.TruckX += simulation.LateralSpeed * dt - roadShift;
@@ -270,9 +271,9 @@ namespace Getaway.Integration
             }
             bool policeClose = false;
             foreach (var t in Threats)
-                if (t.Active && t.Kind == ThreatKind.Police && t.Phase == ThreatPhase.Pursuing && t.Z >= -45 && t.Z <= -22
-                    && (route == null || !route.NearBendBoundary(simulation.Distance))) policeClose = true;
-            simulation.Pursuit = Mathf.Clamp(simulation.Pursuit + dt * (policeClose ? 4 : -3), 0, 100);
+                if (t.Active && t.Kind == ThreatKind.Police && t.Phase == ThreatPhase.Pursuing
+                    && t.Z >= -45 && t.Z <= -22) policeClose = true;
+            simulation.Pursuit = Mathf.Clamp(simulation.Pursuit + dt * (policeClose ? policePursuitGain : -3f), 0, 100);
             if (simulation.Phase == RoundPhase.Playing && simulation.Pursuit >= 100) Defeat(DefeatReason.Captured);
             if (simulation.Phase == RoundPhase.Playing && shooterFresh && shooter.fire && Time.unscaledTime >= shooter.nextShot)
             { shooter.nextShot = Time.unscaledTime + fireInterval; Shoot(); }

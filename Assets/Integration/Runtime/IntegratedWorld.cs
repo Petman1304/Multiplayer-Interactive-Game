@@ -671,7 +671,7 @@ namespace Getaway.Integration
             {
                 // Posisi dasar mata pemain:
                 Vector3 eyePos = driverView ? truck.TransformPoint(DriverEye) : roof.position + truck.rotation * ShooterEye;
-                float yaw = driverView ? input.DriverLookYaw : input.AimYaw;
+                float yaw = driverView ? input.DriverLookYaw : input.AimCameraYaw;
                 float pitch = driverView ? input.DriverLookPitch : input.AimPitch;
                 float roll = 0f;
 
@@ -718,7 +718,7 @@ namespace Getaway.Integration
             foreach (var renderer in shooterRenderers)
                 renderer.forceRenderingOff = (live && !driverView) || renderer.transform.IsChildOf(gun);
             AimPoint=live && !driverView?ResolveAimPoint():View.transform.position+View.transform.forward*190;
-            weaponView.Pose(live && !driverView,state.Phase==RoundPhase.Playing && aim,state.ReloadTime,input!=null?input.AimYaw:0,input!=null?input.AimPitch:4,Time.deltaTime,View.transform.InverseTransformPoint(AimPoint));
+            weaponView.Pose(live && !driverView,state.Phase==RoundPhase.Playing && aim,state.ReloadTime,input!=null?input.AimCameraYaw:0,input!=null?input.AimPitch:4,Time.deltaTime,View.transform.InverseTransformPoint(AimPoint));
             weaponView.WorldWeapon.gameObject.SetActive(!live || driverView);
             weaponView.WorldWeapon.localRotation=Quaternion.Euler(state.Pitch,0,0);
             if (state.Hull < lastHull)
@@ -781,7 +781,7 @@ namespace Getaway.Integration
         {
             if(input==null)return View.transform.position+View.transform.forward*190;
             var session=IntegratedCrew.Session;
-            Ray aimRay = new Ray(MuzzlePosition, truck.rotation * GetawayRules.Direction(input.AimYaw, input.AimPitch));
+            Ray aimRay = new Ray(MuzzlePosition, truck.rotation * GetawayRules.Direction(input.AimCameraYaw, input.AimPitch));
             float range = 190;
             if (new Plane(Vector3.up, new Vector3(0, 1.1f, 0)).Raycast(aimRay, out float ground)) range = Mathf.Min(range, ground);
             for (int i = 0; i < (session!=null?session.Threats.Count:0); i++)
