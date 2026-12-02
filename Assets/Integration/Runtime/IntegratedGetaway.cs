@@ -76,6 +76,7 @@ namespace Getaway.Integration
             else
             {
                 connecting = false; MenuOpen = false; input.DisconnectDevice();
+                input.ReleaseCursor();
                 status = string.IsNullOrEmpty(manager.DisconnectReason) ? "Disconnected. You can host or join again." : manager.DisconnectReason;
             }
         }
@@ -98,7 +99,7 @@ namespace Getaway.Integration
         public void Leave(bool message = true)
         {
             if (manager != null) manager.Shutdown();
-            soloRequested = false; reservations.Clear(); connecting = false; MenuOpen = false; input.DisconnectDevice();
+            soloRequested = false; reservations.Clear(); connecting = false; MenuOpen = false; input.DisconnectDevice(); input.ReleaseCursor();
             if (message) status = "Left the session.";
         }
         void Update()

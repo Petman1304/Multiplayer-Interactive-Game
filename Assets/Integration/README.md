@@ -43,6 +43,9 @@ is pursuing close behind; it is shared between multiplayer and Solo Debug and de
 
 ## Two-player LAN test
 
+Use the shareable [Playtest Runbook](PLAYTEST.md) to prepare builds, run the
+session, record findings, and review acceptance criteria.
+
 1. Manually run two instances, preferably one on each laptop after freeing memory.
 2. Choose **Host Crew** on one. Choose **Join Crew** on the other, enter the host's
    LAN IPv4, and connect. Same-machine builds can use `127.0.0.1`.

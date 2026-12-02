@@ -616,6 +616,10 @@ namespace Getaway.Integration
             if (downtown != null) downtown.Present(renderedDistance, state.RouteSeed);
             else for (int i = 0; i < chunks.Length; i++)
             {
+                // The Downtown renderer can become unavailable after initialization (for
+                // example, when its runtime presentation object is destroyed). Recreate
+                // any missing fallback road section before updating its transform.
+                if (chunks[i] == null) BuildChunk(i);
                 float ahead = (i - 1) * 200 - scroll;
                 float from = GetawayRules.RoadOffset(renderedDistance, ahead - 100);
                 float to = GetawayRules.RoadOffset(renderedDistance, ahead + 100);

@@ -118,7 +118,7 @@ namespace Getaway.Integration
         void Update()
         {
             var crew = IntegratedCrew.Local; var session = IntegratedCrew.Session;
-            if (crew == null || session == null) return;
+            if (crew == null || session == null) { ReleaseCursor(); return; }
             var keys = Keyboard.current;
             if (session.SoloDebug.Value && Application.isFocused && keys != null && keys.tabKey.wasPressedThisFrame)
             {
@@ -295,9 +295,14 @@ namespace Getaway.Integration
             if (found && autoFire && state.Ammo > 0 && state.ReloadTime <= 0) return (bestYaw, bestPitch, true);
             return (found ? bestYaw : 0, found ? bestPitch : 4, false);
         }
+        public void ReleaseCursor()
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
         void OnDisable()
         {
-            DisconnectDevice(); Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+            DisconnectDevice(); ReleaseCursor();
             if (Instance == this) Instance = null;
         }
     }
