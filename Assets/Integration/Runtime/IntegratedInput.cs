@@ -52,6 +52,8 @@ namespace Getaway.Integration
         [Tooltip("Angular hysteresis deadband in degrees to suppress micro-jitter and 2-decimal serial quantization.")]
         [Min(0f)] public float GyroDeadbandDegrees = 0.45f;
         public string DeviceStatus { get { lock (gate) return deviceStatus; } }
+        public CrewRole DetectedRole { get { lock (gate) return detectedRole; } }
+        public bool IsAutoDetecting { get { lock (gate) return autoDetecting; } }
         public bool Aiming { get; private set; }
         public float AimYaw { get; private set; }
         float aimTurnOffset;
@@ -73,6 +75,8 @@ namespace Getaway.Integration
         float nextSend;
         bool calibrateNext;
         bool reconnectDeviceForSoloRole;
+        CrewRole detectedRole = CrewRole.None;
+        bool autoDetecting;
         void Awake() { Instance = this; }
         public bool HasFreshSample
         {
@@ -83,16 +87,107 @@ namespace Getaway.Integration
         {
             DisconnectDevice();
             if (reader != null) return;
-            var crew = IntegratedCrew.Local;
-            if (crew == null || crew.Role.Value == CrewRole.None) { SetStatus("Choose your role before connecting hardware."); return; }
+            bool shooter;
+            if (ExternalSession)
+            {
+                shooter = !ExternalDriverView;
+            }
+            else
+            {
+                var crew = IntegratedCrew.Local;
+                if (crew == null || crew.Role.Value == CrewRole.None) { SetStatus("Choose your role before connecting hardware."); return; }
+                shooter = crew.Role.Value == CrewRole.Shooter;
+                var session = IntegratedCrew.Session;
+                if (session != null && session.SoloDebug.Value) shooter = !DebugDriverCamera;
+            }
             if (string.IsNullOrWhiteSpace(Port)) { SetStatus("Enter a serial port, e.g. COM3 or /dev/ttyACM0."); return; }
-            bool shooter = crew.Role.Value == CrewRole.Shooter;
-            var session = IntegratedCrew.Session;
-            if (session != null && session.SoloDebug.Value) shooter = !DebugDriverCamera;
             string port = Port.Trim();
             stop = false; calibrateNext = true;
             reader = new Thread(() => ReadDevice(port, shooter)) { IsBackground = true, Name = "Getaway custom controller" };
             reader.Start();
+        }
+        public void AutoDetectDevice(CrewRole? expectedRole = null)
+        {
+            DisconnectDevice();
+            if (reader != null) return;
+            string[] rawPorts = SerialPort.GetPortNames();
+            if (rawPorts == null || rawPorts.Length == 0)
+            {
+                SetStatus("No serial ports found on this device.");
+                return;
+            }
+            var ports = new System.Collections.Generic.List<string>(rawPorts.Length);
+            if (!string.IsNullOrWhiteSpace(Port))
+            {
+                string preferred = Port.Trim();
+                foreach (var p in rawPorts)
+                    if (string.Equals(p, preferred, StringComparison.OrdinalIgnoreCase)) ports.Add(p);
+            }
+            foreach (var p in rawPorts)
+                if (!ports.Contains(p)) ports.Add(p);
+
+            stop = false; calibrateNext = true;
+            lock (gate) { autoDetecting = true; detectedRole = CrewRole.None; deviceStatus = "Scanning serial ports…"; }
+            reader = new Thread(() => AutoDetectWorker(ports, expectedRole)) { IsBackground = true, Name = "Getaway controller auto-detect" };
+            reader.Start();
+        }
+        void AutoDetectWorker(System.Collections.Generic.List<string> ports, CrewRole? expectedRole)
+        {
+            string foundPort = null;
+            bool foundShooter = false;
+            try
+            {
+                foreach (string port in ports)
+                {
+                    if (stop) return;
+                    SetStatus($"Scanning {port}…");
+                    if ((expectedRole == null || expectedRole == CrewRole.Shooter) && ProbePort(port, 115200, true))
+                    {
+                        foundPort = port; foundShooter = true; break;
+                    }
+                    if (stop) return;
+                    if ((expectedRole == null || expectedRole == CrewRole.Driver) && ProbePort(port, 9600, false))
+                    {
+                        foundPort = port; foundShooter = false; break;
+                    }
+                }
+            }
+            finally
+            {
+                lock (gate) { autoDetecting = false; }
+            }
+            if (stop) return;
+            if (foundPort == null)
+            {
+                SetStatus(expectedRole.HasValue
+                    ? $"No {expectedRole.Value} controller found. Check USB or port."
+                    : "No controller detected. Check USB or enter port manually.");
+                return;
+            }
+            Port = foundPort;
+            lock (gate) { detectedRole = foundShooter ? CrewRole.Shooter : CrewRole.Driver; }
+            ReadDevice(foundPort, foundShooter);
+        }
+        bool ProbePort(string port, int baud, bool shooter)
+        {
+            try
+            {
+                using var serial = new SerialPort(port, baud) { ReadTimeout = 120, WriteTimeout = 100 };
+                serial.Open();
+                serial.DiscardInBuffer();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                bool skippedFirst = false;
+                while (!stop && sw.ElapsedMilliseconds < 650)
+                {
+                    string line;
+                    try { line = serial.ReadLine(); } catch (TimeoutException) { continue; }
+                    if (!skippedFirst) { skippedFirst = true; continue; }
+                    if (line.Length <= 160 && TryParseSample(line, shooter, out _, out _, out _))
+                        return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
         }
         public void DisconnectDevice()
         {
@@ -104,7 +199,7 @@ namespace Getaway.Integration
                 return;
             }
             reader = null;
-            lock (gate) { sampleTime = 0; sampleSequence = 0; resetGyroFilters = true; deviceStatus = "Not connected"; }
+            lock (gate) { sampleTime = 0; sampleSequence = 0; resetGyroFilters = true; autoDetecting = false; detectedRole = CrewRole.None; deviceStatus = "Not connected"; }
         }
         void SetStatus(string value) { lock (gate) deviceStatus = value; }
         void ReadDevice(string port, bool shooter)

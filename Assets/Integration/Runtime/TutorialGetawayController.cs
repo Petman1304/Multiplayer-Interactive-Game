@@ -43,6 +43,7 @@ namespace Getaway.Integration
         TMP_FontAsset font;
 
         TutorialStep step = TutorialStep.Welcome;
+        CrewRole selectedRole = CrewRole.Driver;
         RoundState state;
         readonly RoadThreat[] threats = new RoadThreat[GetawayRules.ThreatSlots];
         int nextThreatId = 1;
@@ -63,16 +64,23 @@ namespace Getaway.Integration
         float feedbackUntil;
 
         // UI references
-        GameObject overlayCard;
+        GameObject overlayCard, welcomeHardwareRow;
         TMP_Text overlayTitle, overlaySubtitle, overlayBody;
-        Button overlayPrimaryBtn, overlaySecondaryBtn;
-        TMP_Text overlayPrimaryLabel, overlaySecondaryLabel;
+        Button overlayPrimaryBtn, overlaySecondaryBtn, overlayThirdBtn;
+        TMP_Text overlayPrimaryLabel, overlaySecondaryLabel, overlayThirdLabel;
+        TMP_InputField welcomePortField, pausePortField;
+        TMP_Text welcomeDeviceStatus, pauseDeviceStatus, deviceWarningText;
+        Button pauseModeBtn, pauseInvertBtn;
+        TMP_Text pauseModeLabel, pauseInvertLabel;
 
         GameObject hudRoot, pausePanel, navBox, balanceBox, shieldBanner;
         TMP_Text stepBadgeText, taskTitleText, checklistText, controlsHintText;
         TMP_Text hudStatsText, ammoText, balanceText, navText, toastText, shieldText;
         Image balanceFill, shieldFill, damageOverlay;
         Button skipButton;
+
+        CrewRole lastSyncedDetectedRole = CrewRole.None;
+        string lastSyncedPort = "";
 
         void Start()
         {
@@ -85,25 +93,27 @@ namespace Getaway.Integration
             input.ExternalDriverView = true;
             input.ExternalPlaying = false;
             input.ExternalMenuOpen = false;
+            input.CustomController = true;
+            input.Port = PlayerPrefs.GetString("Getaway.Port", "");
             input.SteeringSensitivity = PlayerPrefs.GetFloat("Getaway.SteeringSensitivity", 1f);
             input.SteeringFullScale = PlayerPrefs.GetFloat("Getaway.SteeringScale", 1.57f);
             input.InvertSteering = PlayerPrefs.GetInt("Getaway.InvertSteering", 0) == 1;
 
             BuildUI();
             EnterStep(TutorialStep.Welcome);
+            input.AutoDetectDevice();
         }
 
         void Update()
         {
+            bool typingPort = (welcomePortField != null && welcomePortField.isFocused) || (pausePortField != null && pausePortField.isFocused);
             var keys = Keyboard.current;
             if (keys != null && keys.escapeKey.wasPressedThisFrame && step != TutorialStep.Welcome && step != TutorialStep.Complete)
                 TogglePause();
 
-            if (!paused && keys != null)
+            if (!paused && !typingPort && keys != null)
             {
-                if (step == TutorialStep.Welcome && (keys.enterKey.wasPressedThisFrame || keys.spaceKey.wasPressedThisFrame))
-                    AdvanceStep();
-                else if (step != TutorialStep.Welcome && step != TutorialStep.Complete && keys.nKey.wasPressedThisFrame)
+                if (step != TutorialStep.Welcome && step != TutorialStep.Complete && keys.nKey.wasPressedThisFrame)
                     AdvanceStep();
             }
 
@@ -172,17 +182,18 @@ namespace Getaway.Integration
                     input.ResetExternalAim();
                     ShowOverlay(
                         "BLIND GETAWAY",
-                        "INTERACTIVE CO-OP TUTORIAL",
-                        "Blind Getaway is a 2-player survival game:\n\n" +
-                        "• <color=#F59E0B>DRIVER</color>: Steers the truck, dodges traffic & barricades, and collects Repair/Shield packs. Cannot see upcoming bends on the HUD.\n\n" +
-                        "• <color=#22D3EE>SHOOTER</color>: Stands on the roof, keeps balance, reads upcoming bend cues to guide the Driver, and shoots threats.\n\n" +
-                        "You will practice both roles step by step using Keyboard & Mouse (or your Custom Controller).",
-                        "START TRAINING", () => EnterStep(TutorialStep.DriverSteer),
-                        "BACK TO MENU", ReturnToMainMenu);
+                        "CHOOSE ONE ROLE TO TRAIN",
+                        "Select the role you want to practice with your controller:\n\n" +
+                        "• <color=#F59E0B>DRIVER (9600 baud)</color>: Turn the Steering Wheel to dodge barricades and collect Repair/Shield packs.\n" +
+                        "• <color=#22D3EE>SHOOTER (115200 baud)</color>: Aim & shoot targets, keep roof balance with Gyro tilt, and defend against pursuing police.\n\n" +
+                        "Controllers are auto-detected by baud rate, or you can enter a Serial Port below.",
+                        "TRAIN DRIVER", () => StartRoleTutorial(CrewRole.Driver),
+                        "TRAIN SHOOTER", () => StartRoleTutorial(CrewRole.Shooter),
+                        "BACK TO MENU", ReturnToMainMenu, true);
                     break;
 
                 case TutorialStep.DriverSteer:
-                    input.ExternalDriverView = true;
+                    SetTutorialRole(true);
                     input.ResetExternalAim();
                     steeredLeft = false;
                     steeredRight = false;
@@ -192,7 +203,7 @@ namespace Getaway.Integration
                     break;
 
                 case TutorialStep.DriverPickups:
-                    input.ExternalDriverView = true;
+                    SetTutorialRole(true);
                     state.Hull = 3; // Show partial hull so Repair Pack effect is visible
                     collectedRepair = false;
                     collectedShield = false;
@@ -201,17 +212,19 @@ namespace Getaway.Integration
                     break;
 
                 case TutorialStep.ShooterAimShoot:
-                    input.ExternalDriverView = false;
+                    SetTutorialRole(false);
                     input.ResetExternalAim(0f, 3f);
                     targetsDestroyed = 0;
                     reloadedOnce = false;
                     state.Ammo = 8;
                     respawnTimer = 0.4f;
                     HideOverlay();
+                    if (input.CustomController)
+                        ShowToast("Switched to SHOOTER (115200 baud) — Press [C] to calibrate gyro!", CyanAccent);
                     break;
 
                 case TutorialStep.ShooterBalance:
-                    input.ExternalDriverView = false;
+                    SetTutorialRole(false);
                     input.ResetExternalAim(0f, 3f);
                     balanceHoldSeconds = 0f;
                     swayPhase = 0f;
@@ -221,7 +234,7 @@ namespace Getaway.Integration
                     break;
 
                 case TutorialStep.ShooterPolice:
-                    input.ExternalDriverView = false;
+                    SetTutorialRole(false);
                     input.ResetExternalAim(0f, 3f);
                     policeDefeated = false;
                     state.Pursuit = 20f;
@@ -230,16 +243,24 @@ namespace Getaway.Integration
                     break;
 
                 case TutorialStep.Complete:
-                    input.ExternalDriverView = true;
+                    SetTutorialRole(selectedRole == CrewRole.Driver);
+                    bool wasDriver = selectedRole == CrewRole.Driver;
                     ShowOverlay(
-                        "TRAINING COMPLETE!",
+                        wasDriver ? "DRIVER TRAINING COMPLETE!" : "SHOOTER TRAINING COMPLETE!",
                         "YOU ARE READY FOR THE GETAWAY",
-                        "Great job! You have mastered both crew roles:\n\n" +
-                        "• <color=#F59E0B>Driver</color>: Steering through bends, dodging obstacles, and grabbing Repair & Shield packs.\n" +
-                        "• <color=#22D3EE>Shooter</color>: Aiming & reloading, keeping roof balance, calling bend directions, and fending off pursuing police.\n\n" +
-                        "Head back to the Main Menu to try <color=#F59E0B>Solo Debug</color> or <color=#22D3EE>Host / Join Crew</color> with a partner!",
+                        wasDriver
+                            ? "Great job! You have mastered the <color=#F59E0B>Driver</color> role:\n\n" +
+                              "• Steering through bends & dodging obstacles\n" +
+                              "• Collecting Repair Packs (+1 Hull) and Shield Packs\n\n" +
+                              "Head back to the Main Menu to play, or choose another role to practice."
+                            : "Great job! You have mastered the <color=#22D3EE>Shooter</color> role:\n\n" +
+                              "• Aiming, firing & reloading\n" +
+                              "• Keeping roof balance with Gyro tilt\n" +
+                              "• Reading Navigation Cues & defeating pursuing police with 180° Rear Zoom\n\n" +
+                              "Head back to the Main Menu to play, or choose another role to practice.",
                         "MAIN MENU", ReturnToMainMenu,
-                        "RESTART TUTORIAL", () => EnterStep(TutorialStep.Welcome));
+                        "CHOOSE ROLE", () => EnterStep(TutorialStep.Welcome),
+                        null, null, false);
                     break;
             }
         }
@@ -410,7 +431,7 @@ namespace Getaway.Integration
                         }
                     }
                     if (collectedRepair && collectedShield && stepCooldown <= 0f)
-                        EnterStep(TutorialStep.ShooterAimShoot);
+                        EnterStep(TutorialStep.Complete);
                     break;
 
                 case TutorialStep.ShooterAimShoot:
@@ -640,13 +661,66 @@ namespace Getaway.Integration
             if (pausePanel != null) pausePanel.SetActive(paused);
         }
 
+        void StartRoleTutorial(CrewRole role)
+        {
+            selectedRole = role;
+            EnterStep(role == CrewRole.Driver ? TutorialStep.DriverSteer : TutorialStep.ShooterAimShoot);
+        }
+
         void AdvanceStep()
         {
-            if (step < TutorialStep.Complete) EnterStep(step + 1);
+            if (selectedRole == CrewRole.Driver)
+            {
+                if (step == TutorialStep.DriverSteer) EnterStep(TutorialStep.DriverPickups);
+                else if (step == TutorialStep.DriverPickups) EnterStep(TutorialStep.Complete);
+            }
+            else
+            {
+                if (step == TutorialStep.ShooterAimShoot) EnterStep(TutorialStep.ShooterBalance);
+                else if (step == TutorialStep.ShooterBalance) EnterStep(TutorialStep.ShooterPolice);
+                else if (step == TutorialStep.ShooterPolice) EnterStep(TutorialStep.Complete);
+            }
+        }
+
+        void SetTutorialRole(bool driverView)
+        {
+            input.ExternalDriverView = driverView;
+            if (!input.CustomController) return;
+            CrewRole targetRole = driverView ? CrewRole.Driver : CrewRole.Shooter;
+            if (input.DetectedRole == targetRole && input.HasFreshSample) return;
+            input.AutoDetectDevice(targetRole);
+        }
+
+        void ConnectFromField(TMP_InputField field)
+        {
+            if (field != null) input.Port = field.text.Trim();
+            PlayerPrefs.SetString("Getaway.Port", input.Port);
+            PlayerPrefs.Save();
+            if (welcomePortField != null && welcomePortField != field) welcomePortField.SetTextWithoutNotify(input.Port);
+            if (pausePortField != null && pausePortField != field) pausePortField.SetTextWithoutNotify(input.Port);
+            input.ChangeMode(true);
+            input.ConnectDevice();
+        }
+
+        void ToggleInputMode()
+        {
+            input.ChangeMode(!input.CustomController);
+            PlayerPrefs.SetInt("Getaway.Custom", input.CustomController ? 1 : 0);
+            PlayerPrefs.Save();
+            if (input.CustomController && !string.IsNullOrWhiteSpace(input.Port))
+                input.ConnectDevice();
+        }
+
+        void ToggleInvertSteering()
+        {
+            input.InvertSteering = !input.InvertSteering;
+            PlayerPrefs.SetInt("Getaway.InvertSteering", input.InvertSteering ? 1 : 0);
+            PlayerPrefs.Save();
         }
 
         public void ReturnToMainMenu()
         {
+            input.DisconnectDevice();
             input.ReleaseCursor();
             SceneManager.LoadScene(MainMenuSceneName);
         }
@@ -743,7 +817,9 @@ namespace Getaway.Integration
             balanceFill.type = Image.Type.Filled;
             balanceFill.fillMethod = Image.FillMethod.Horizontal;
 
-            // Bottom-center: Controls hint & feedback toast
+            // Bottom-center: Controls hint, device warning & feedback toast
+            deviceWarningText = MakeText(hudRoot.transform, "", 18, FontStyles.Bold, RedAccent, TextAlignmentOptions.Center);
+            Place(deviceWarningText.rectTransform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -138), new Vector2(900, 32));
             toastText = MakeText(hudRoot.transform, "", 22, FontStyles.Bold, AmberAccent, TextAlignmentOptions.Center);
             Place(toastText.rectTransform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 96), new Vector2(820, 36));
             controlsHintText = MakeText(hudRoot.transform, "", 17, FontStyles.Bold, TextMuted, TextAlignmentOptions.Center);
@@ -756,37 +832,115 @@ namespace Getaway.Integration
             backdrop.GetComponent<Image>().color = BgBackdrop;
             overlayCard = backdrop;
 
-            var centerCard = Card(backdrop.transform, "CenterCard", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(860, 560), AmberAccent);
+            var centerCard = Card(backdrop.transform, "CenterCard", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(880, 620), AmberAccent);
             overlayTitle = MakeText(centerCard.transform, "BLIND GETAWAY", 42, FontStyles.Bold, TextPrimary, TextAlignmentOptions.Center);
-            Place(overlayTitle.rectTransform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -34), new Vector2(780, 52));
-            overlaySubtitle = MakeText(centerCard.transform, "INTERACTIVE CO-OP TUTORIAL", 18, FontStyles.Bold, AmberAccent, TextAlignmentOptions.Center);
-            Place(overlaySubtitle.rectTransform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -90), new Vector2(780, 28));
-            overlayBody = MakeText(centerCard.transform, "", 22, FontStyles.Normal, TextPrimary, TextAlignmentOptions.TopLeft);
-            Place(overlayBody.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 12), new Vector2(760, 290));
-            overlayBody.lineSpacing = 8f;
+            Place(overlayTitle.rectTransform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -32), new Vector2(780, 52));
+            overlaySubtitle = MakeText(centerCard.transform, "CUSTOM CONTROLLER CO-OP TUTORIAL", 18, FontStyles.Bold, AmberAccent, TextAlignmentOptions.Center);
+            Place(overlaySubtitle.rectTransform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -86), new Vector2(780, 28));
+            overlayBody = MakeText(centerCard.transform, "", 21, FontStyles.Normal, TextPrimary, TextAlignmentOptions.TopLeft);
+            Place(overlayBody.rectTransform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -124), new Vector2(780, 240));
+            overlayBody.lineSpacing = 7f;
 
-            overlayPrimaryBtn = MakeButton(centerCard.transform, "START TRAINING", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-150, 42), new Vector2(260, 58), null);
+            // Welcome Custom Controller setup bar
+            welcomeHardwareRow = new GameObject("WelcomeHardwareRow", typeof(RectTransform));
+            welcomeHardwareRow.transform.SetParent(centerCard.transform, false);
+            Place((RectTransform)welcomeHardwareRow.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 152), new Vector2(780, 114));
+            welcomePortField = MakeInputField(welcomeHardwareRow.transform, "COM3 / Auto", input.Port, new Vector2(-265, 22), new Vector2(220, 48));
+            MakeButton(welcomeHardwareRow.transform, "AUTO-DETECT", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-50, 22), new Vector2(180, 48), () =>
+            {
+                input.ChangeMode(true);
+                input.AutoDetectDevice();
+            });
+            MakeButton(welcomeHardwareRow.transform, "CONNECT", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(130, 22), new Vector2(150, 48), () => ConnectFromField(welcomePortField));
+            MakeButton(welcomeHardwareRow.transform, "CALIBRATE [C]", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(295, 22), new Vector2(160, 48), () => input.Calibrate());
+            welcomeDeviceStatus = MakeText(welcomeHardwareRow.transform, "Scanning serial ports…", 16, FontStyles.Bold, CyanAccent, TextAlignmentOptions.Center);
+            Place(welcomeDeviceStatus.rectTransform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 4), new Vector2(760, 28));
+
+            overlayPrimaryBtn = MakeButton(centerCard.transform, "TRAIN DRIVER", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-250, 38), new Vector2(230, 56), null);
             overlayPrimaryLabel = overlayPrimaryBtn.GetComponentInChildren<TMP_Text>();
-            overlaySecondaryBtn = MakeButton(centerCard.transform, "BACK TO MENU", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(150, 42), new Vector2(260, 58), null);
+            overlaySecondaryBtn = MakeButton(centerCard.transform, "TRAIN SHOOTER", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 38), new Vector2(230, 56), null);
             overlaySecondaryLabel = overlaySecondaryBtn.GetComponentInChildren<TMP_Text>();
+            overlayThirdBtn = MakeButton(centerCard.transform, "BACK TO MENU", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(250, 38), new Vector2(230, 56), null);
+            overlayThirdLabel = overlayThirdBtn.GetComponentInChildren<TMP_Text>();
 
-            // Pause Panel (Esc)
+            // Pause & Hardware Settings Panel (Esc)
             pausePanel = new GameObject("PauseBackdrop", typeof(RectTransform), typeof(Image));
             pausePanel.transform.SetParent(canvasGo.transform, false);
             Stretch((RectTransform)pausePanel.transform);
             pausePanel.GetComponent<Image>().color = BgBackdrop;
-            var pauseCard = Card(pausePanel.transform, "PauseCard", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(460, 390), AmberAccent);
-            var pauseTitle = MakeText(pauseCard.transform, "TUTORIAL PAUSED", 30, FontStyles.Bold, TextPrimary, TextAlignmentOptions.Center);
-            Place(pauseTitle.rectTransform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -32), new Vector2(400, 40));
-            MakeButton(pauseCard.transform, "RESUME", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 62), new Vector2(300, 52), TogglePause);
-            MakeButton(pauseCard.transform, "SKIP STEP", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -2), new Vector2(300, 52), () => { TogglePause(); AdvanceStep(); });
-            MakeButton(pauseCard.transform, "RESTART TUTORIAL", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -66), new Vector2(300, 52), () => EnterStep(TutorialStep.Welcome));
-            MakeButton(pauseCard.transform, "MAIN MENU", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -130), new Vector2(300, 52), ReturnToMainMenu);
+            var pauseCard = Card(pausePanel.transform, "PauseCard", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(640, 560), AmberAccent);
+            var pauseTitle = MakeText(pauseCard.transform, "TUTORIAL & CONTROLLER", 28, FontStyles.Bold, TextPrimary, TextAlignmentOptions.Center);
+            Place(pauseTitle.rectTransform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -28), new Vector2(560, 38));
+
+            pausePortField = MakeInputField(pauseCard.transform, "COM3 / Auto", input.Port, new Vector2(-170, 160), new Vector2(210, 48));
+            MakeButton(pauseCard.transform, "AUTO-DETECT", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(25, 160), new Vector2(160, 48), () =>
+            {
+                input.ChangeMode(true);
+                input.AutoDetectDevice(step == TutorialStep.Welcome ? null : selectedRole);
+            });
+            MakeButton(pauseCard.transform, "CONNECT", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(195, 160), new Vector2(150, 48), () => ConnectFromField(pausePortField));
+            pauseDeviceStatus = MakeText(pauseCard.transform, "Not connected", 15, FontStyles.Bold, CyanAccent, TextAlignmentOptions.Center);
+            Place(pauseDeviceStatus.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 114), new Vector2(560, 26));
+
+            pauseModeBtn = MakeButton(pauseCard.transform, "MODE: CUSTOM CONTROLLER", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-120, 64), new Vector2(260, 46), ToggleInputMode);
+            pauseModeLabel = pauseModeBtn.GetComponentInChildren<TMP_Text>();
+            pauseInvertBtn = MakeButton(pauseCard.transform, "INVERT STEER: OFF", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(140, 64), new Vector2(220, 46), ToggleInvertSteering);
+            pauseInvertLabel = pauseInvertBtn.GetComponentInChildren<TMP_Text>();
+            MakeButton(pauseCard.transform, "CALIBRATE [C]", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 8), new Vector2(300, 46), () => input.Calibrate());
+
+            MakeButton(pauseCard.transform, "RESUME", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-130, -56), new Vector2(240, 48), TogglePause);
+            MakeButton(pauseCard.transform, "SKIP STEP", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(130, -56), new Vector2(240, 48), () => { TogglePause(); AdvanceStep(); });
+            MakeButton(pauseCard.transform, "RESTART TUTORIAL", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-130, -118), new Vector2(240, 48), () => EnterStep(TutorialStep.Welcome));
+            MakeButton(pauseCard.transform, "MAIN MENU", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(130, -118), new Vector2(240, 48), ReturnToMainMenu);
             pausePanel.SetActive(false);
         }
 
         void RefreshUI()
         {
+            CrewRole detected = input.DetectedRole;
+            if (detected != CrewRole.None && (!string.Equals(lastSyncedPort, input.Port) || lastSyncedDetectedRole != detected))
+            {
+                lastSyncedPort = input.Port ?? "";
+                lastSyncedDetectedRole = detected;
+                PlayerPrefs.SetString("Getaway.Port", lastSyncedPort);
+                PlayerPrefs.Save();
+                if (welcomePortField != null && !welcomePortField.isFocused) welcomePortField.SetTextWithoutNotify(lastSyncedPort);
+                if (pausePortField != null && !pausePortField.isFocused) pausePortField.SetTextWithoutNotify(lastSyncedPort);
+            }
+
+            if (welcomeDeviceStatus != null)
+            {
+                if (!input.CustomController)
+                {
+                    welcomeDeviceStatus.text = "Mode: Keyboard & Mouse";
+                    welcomeDeviceStatus.color = CyanAccent;
+                }
+                else if (detected != CrewRole.None && input.HasFreshSample)
+                {
+                    string roleLabel = detected == CrewRole.Driver ? "DRIVER (9600 baud)" : "SHOOTER (115200 baud)";
+                    welcomeDeviceStatus.text = $"Detected {roleLabel} on {input.Port}";
+                    welcomeDeviceStatus.color = GreenAccent;
+                }
+                else
+                {
+                    welcomeDeviceStatus.text = $"Controller: {input.DeviceStatus}";
+                    welcomeDeviceStatus.color = input.IsAutoDetecting ? AmberAccent : CyanAccent;
+                }
+            }
+            if (pauseDeviceStatus != null)
+            {
+                pauseDeviceStatus.text = input.CustomController
+                    ? (detected != CrewRole.None && input.HasFreshSample
+                        ? $"Detected {detected} on {input.Port} • {input.DeviceStatus}"
+                        : $"Status: {input.DeviceStatus}")
+                    : "Keyboard & Mouse mode active";
+                pauseDeviceStatus.color = input.HasFreshSample ? GreenAccent : CyanAccent;
+            }
+            if (pauseModeLabel != null)
+                pauseModeLabel.text = input.CustomController ? "MODE: CUSTOM" : "MODE: KEYBOARD";
+            if (pauseInvertLabel != null)
+                pauseInvertLabel.text = input.InvertSteering ? "INVERT: ON" : "INVERT: OFF";
+
             if (hudRoot == null) return;
             bool showHud = step != TutorialStep.Welcome && step != TutorialStep.Complete;
             hudRoot.SetActive(showHud);
@@ -799,8 +953,11 @@ namespace Getaway.Integration
 
             if (!showHud) return;
 
-            int stepIndex = (int)step;
-            stepBadgeText.text = $"STEP {stepIndex} / 5  •  {(input.ViewingDriver ? "DRIVER SEAT" : "SHOOTER ROOF")}";
+            int stepIndex = selectedRole == CrewRole.Driver
+                ? (step == TutorialStep.DriverSteer ? 1 : 2)
+                : (step == TutorialStep.ShooterAimShoot ? 1 : step == TutorialStep.ShooterBalance ? 2 : 3);
+            int totalSteps = selectedRole == CrewRole.Driver ? 2 : 3;
+            stepBadgeText.text = $"STEP {stepIndex} / {totalSteps}  •  {(input.ViewingDriver ? "DRIVER SEAT" : "SHOOTER ROOF")}";
             hudStatsText.text = $"HULL {state.Hull}/{GetawayRules.MaxHull}   |   {(int)state.Distance} m";
 
             balanceBox.SetActive(!input.ViewingDriver);
@@ -833,15 +990,25 @@ namespace Getaway.Integration
                     : $"{(turn < 0 ? "<<< TURN LEFT" : "TURN RIGHT >>>")} IN {(int)distToTurn} m";
             }
 
+            bool custom = input.CustomController;
+            if (deviceWarningText != null)
+            {
+                bool warn = custom && !input.HasFreshSample;
+                deviceWarningText.gameObject.SetActive(warn);
+                if (warn) deviceWarningText.text = $"CONTROLLER NOT DETECTED ({input.DeviceStatus}) — Press [Esc] to connect port or [C] to calibrate";
+            }
+
             switch (step)
             {
                 case TutorialStep.DriverSteer:
                     taskTitleText.text = "Driver: Steering & Dodging";
                     checklistText.text =
-                        $"{Mark(steeredLeft)} Steer Left (A / Left Arrow)\n" +
-                        $"{Mark(steeredRight)} Steer Right (D / Right Arrow)\n" +
+                        $"{Mark(steeredLeft)} {(custom ? "Turn Steering Wheel Left" : "Steer Left (A / Left Arrow)")}\n" +
+                        $"{Mark(steeredRight)} {(custom ? "Turn Steering Wheel Right" : "Steer Right (D / Right Arrow)")}\n" +
                         $"{Mark(dodgedObstacle)} Dodge the incoming barricade";
-                    controlsHintText.text = "[A / D] or [Left / Right] Steer   •   [Mouse] Look around   •   [Esc] Pause";
+                    controlsHintText.text = custom
+                        ? "Steering Wheel (9600 baud): Turn Left/Right   •   [C] Calibrate   •   [Esc] Controller & Pause"
+                        : "[A / D] or [Left / Right] Steer   •   [Mouse] Look around   •   [Esc] Pause";
                     break;
 
                 case TutorialStep.DriverPickups:
@@ -849,31 +1016,39 @@ namespace Getaway.Integration
                     checklistText.text =
                         $"{Mark(collectedRepair)} Drive into a green Repair Pack (+1 Hull)\n" +
                         $"{Mark(collectedShield)} Drive into a cyan Shield Pack (Damage Immunity)";
-                    controlsHintText.text = "[A / D] Steer into glowing pickups on the road   •   [Esc] Pause";
+                    controlsHintText.text = custom
+                        ? "Turn Steering Wheel into glowing pickups   •   [C] Calibrate   •   [Esc] Pause"
+                        : "[A / D] Steer into glowing pickups on the road   •   [Esc] Pause";
                     break;
 
                 case TutorialStep.ShooterAimShoot:
                     taskTitleText.text = "Shooter: Aim, Shoot & Reload";
                     checklistText.text =
                         $"{Mark(targetsDestroyed >= 2)} Destroy road targets ({targetsDestroyed}/2)\n" +
-                        $"{Mark(reloadedOnce && state.ReloadTime <= 0f)} Press [R] to reload your magazine";
-                    controlsHintText.text = "[Mouse] Aim   •   [Left Click / Space] Fire   •   [R] Reload   •   [Esc] Pause";
+                        $"{Mark(reloadedOnce && state.ReloadTime <= 0f)} {(custom ? "Reload ([R] or empty magazine)" : "Press [R] to reload your magazine")}";
+                    controlsHintText.text = custom
+                        ? "Gyro (115200 baud): Aim   •   Shoot Button: Fire   •   [C] Calibrate   •   [R] Reload"
+                        : "[Mouse] Aim   •   [Left Click / Space] Fire   •   [R] Reload   •   [Esc] Pause";
                     break;
 
                 case TutorialStep.ShooterBalance:
                     taskTitleText.text = "Shooter: Roof Balance";
                     checklistText.text =
                         $"{Mark(balanceHoldSeconds >= 3f)} Stay centered on the roof ({balanceHoldSeconds:F1}s / 3.0s)\n" +
-                        "Counter the truck's sway so you don't fall off!";
-                    controlsHintText.text = "[A / D] or [Left / Right] Lean & Balance on roof   •   [Esc] Pause";
+                        (custom ? "Tilt Gyro Left / Right to counter the truck's sway!" : "Counter the truck's sway so you don't fall off!");
+                    controlsHintText.text = custom
+                        ? "Tilt Gyro Left / Right to Balance on roof   •   [C] Calibrate   •   [Esc] Pause"
+                        : "[A / D] or [Left / Right] Lean & Balance on roof   •   [Esc] Pause";
                     break;
 
                 case TutorialStep.ShooterPolice:
                     taskTitleText.text = "Shooter: Rear Police & Navigation";
                     checklistText.text =
-                        $"{Mark(policeDefeated)} Hold [Right Click] to look behind & shoot the Police Car\n" +
+                        $"{Mark(policeDefeated)} {(custom ? "Hold Aim Button (180° Rear Zoom) & Shoot the Police Car" : "Hold [Right Click] to look behind & shoot the Police Car")}\n" +
                         "Watch the Navigation Cue at the top — in co-op, call turns for your Driver!";
-                    controlsHintText.text = "Hold [Right Click] 180° Rear Zoom   •   [Left Click / Space] Shoot   •   [R] Reload";
+                    controlsHintText.text = custom
+                        ? "Hold Aim Button: 180° Rear Zoom   •   Shoot Button: Fire   •   [C] Calibrate   •   [R] Reload"
+                        : "Hold [Right Click] 180° Rear Zoom   •   [Left Click / Space] Shoot   •   [R] Reload";
                     break;
             }
 
@@ -887,18 +1062,35 @@ namespace Getaway.Integration
 
         static string Mark(bool done) => done ? "<color=#22C55E>[✓]</color>" : "<color=#F59E0B>[ ]</color>";
 
-        void ShowOverlay(string title, string subtitle, string body, string primaryLabel, UnityEngine.Events.UnityAction primaryAction, string secondaryLabel, UnityEngine.Events.UnityAction secondaryAction)
+        void ShowOverlay(string title, string subtitle, string body, string primaryLabel, UnityEngine.Events.UnityAction primaryAction, string secondaryLabel, UnityEngine.Events.UnityAction secondaryAction, string thirdLabel, UnityEngine.Events.UnityAction thirdAction, bool showHardwareRow)
         {
             overlayCard.SetActive(true);
+            if (welcomeHardwareRow != null) welcomeHardwareRow.SetActive(showHardwareRow);
             overlayTitle.text = title;
             overlaySubtitle.text = subtitle;
             overlayBody.text = body;
+
+            bool hasThird = !string.IsNullOrEmpty(thirdLabel);
+            Place((RectTransform)overlayPrimaryBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(hasThird ? -250 : -150, 38), new Vector2(hasThird ? 230 : 260, 56));
+            Place((RectTransform)overlaySecondaryBtn.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(hasThird ? 0 : 150, 38), new Vector2(hasThird ? 230 : 260, 56));
+
             overlayPrimaryLabel.text = primaryLabel;
             overlayPrimaryBtn.onClick.RemoveAllListeners();
             if (primaryAction != null) overlayPrimaryBtn.onClick.AddListener(primaryAction);
             overlaySecondaryLabel.text = secondaryLabel;
             overlaySecondaryBtn.onClick.RemoveAllListeners();
             if (secondaryAction != null) overlaySecondaryBtn.onClick.AddListener(secondaryAction);
+
+            if (overlayThirdBtn != null)
+            {
+                overlayThirdBtn.gameObject.SetActive(hasThird);
+                if (hasThird)
+                {
+                    overlayThirdLabel.text = thirdLabel;
+                    overlayThirdBtn.onClick.RemoveAllListeners();
+                    if (thirdAction != null) overlayThirdBtn.onClick.AddListener(thirdAction);
+                }
+            }
         }
 
         void HideOverlay() => overlayCard.SetActive(false);
@@ -962,6 +1154,32 @@ namespace Getaway.Integration
             btn.onClick.RemoveAllListeners();
             if (onClick != null) btn.onClick.AddListener(onClick);
             return btn;
+        }
+
+        TMP_InputField MakeInputField(Transform parent, string placeholder, string initialValue, Vector2 pos, Vector2 size)
+        {
+            var go = new GameObject("PortField", typeof(RectTransform), typeof(Image), typeof(TMP_InputField));
+            go.transform.SetParent(parent, false);
+            Place((RectTransform)go.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), pos, size);
+            go.GetComponent<Image>().color = new Color32(30, 41, 59, 255);
+
+            var area = new GameObject("TextArea", typeof(RectTransform), typeof(RectMask2D));
+            area.transform.SetParent(go.transform, false);
+            Stretch((RectTransform)area.transform);
+            ((RectTransform)area.transform).offsetMin = new Vector2(12, 4);
+            ((RectTransform)area.transform).offsetMax = new Vector2(-12, -4);
+
+            var phText = MakeText(area.transform, placeholder, 18, FontStyles.Italic, TextMuted, TextAlignmentOptions.Left);
+            Stretch(phText.rectTransform);
+            var text = MakeText(area.transform, "", 19, FontStyles.Bold, TextPrimary, TextAlignmentOptions.Left);
+            Stretch(text.rectTransform);
+
+            var field = go.GetComponent<TMP_InputField>();
+            field.textViewport = (RectTransform)area.transform;
+            field.textComponent = text;
+            field.placeholder = phText;
+            field.SetTextWithoutNotify(initialValue ?? "");
+            return field;
         }
 
         static void Place(RectTransform rt, Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 pos, Vector2 size)
