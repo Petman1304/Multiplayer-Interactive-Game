@@ -32,7 +32,8 @@ namespace Getaway.Integration
         float steer, walk, yaw, pitch = 4, lastInput = -100, nextShot, nextPacket, spawnIn, repairIn, nextSnapshot;
         bool fire;
         int nextThreat, nextEncounter, ambientSequence;
-        float nextAmbient, ambientRetry;
+        float nextAmbient, ambientRetry, nextLaneChange, laneChangeRetry;
+        int laneChangeSequence;
         long encounterCircuit;
         System.Random random;
         RoundState simulation;
@@ -91,6 +92,7 @@ namespace Getaway.Integration
             simulation = new RoundState { Phase = RoundPhase.Countdown, Hull = GetawayRules.MaxHull, Countdown = 3, Round = round, RouteSeed = round * 7919, Pitch = 4, Balance = 100, Ammo = GetawayRules.Magazine, Reserve = 72 };
             random = new System.Random(round * 7919);
             policeCooldownUntil = GetPoliceSpawnCooldownSeconds(); nextAdmission = 0; nextAmbient = 1; ambientRetry = 0; ambientSequence = 0;
+            nextLaneChange = GetLaneChangeTrafficIntervalSeconds(); laneChangeRetry = 0; laneChangeSequence = 0;
             spawnIn = 1.5f; repairIn = 18; nextThreat = 0; nextEncounter = 0; encounterCircuit = 0;
             foreach (var m in Members) { m.fire = false; m.steer = m.walk = m.yaw = 0; m.pitch = 4; m.lastInput = -100; m.nextShot = 0; }
             for (int i = 0; i < Threats.Count; i++) Threats[i] = default;
@@ -220,7 +222,7 @@ namespace Getaway.Integration
             simulation.Invulnerability = Mathf.Max(0, simulation.Invulnerability - dt);
             simulation.ShieldTime = Mathf.Max(0, simulation.ShieldTime - dt);
             spawnIn -= dt; repairIn -= dt;
-            if (route != null) { SpawnScheduled(route); SpawnAmbient(route); SpawnPoliceIfReady(route); }
+            if (route != null) { SpawnScheduled(route); SpawnAmbient(route); SpawnPoliceIfReady(route); SpawnLaneChangeTraffic(route); }
             else
             {
                 if (spawnIn <= 0) { Spawn(false); spawnIn = Mathf.Max(.95f, 2.4f - simulation.Elapsed * .006f); }
@@ -290,8 +292,9 @@ namespace Getaway.Integration
         {
             if (route.Encounters.Length == 0 || simulation.Elapsed < nextAdmission) return;
             nextAdmission = simulation.Elapsed + .5f;
-            // Police are admitted by the shared cooldown below, not by a fixed route marker.
-            if (route.Encounters[nextEncounter].Kind == EncounterKind.Police)
+            // Police and lane changes use their own repeatable cooldowns instead of fixed route markers.
+            if (route.Encounters[nextEncounter].Kind == EncounterKind.Police
+                || route.Encounters[nextEncounter].Kind == EncounterKind.LaneChange)
             { AdvanceEncounter(route); return; }
             int active = 0;
             for (int i=0;i<Threats.Count;i++) if(Threats[i].Active) admission[active++]=Threats[i];
@@ -326,8 +329,8 @@ namespace Getaway.Integration
                 Threats[i] = new RoadThreat
                 {
                     Active = true, Id = ++nextThreat, Kind = ThreatKind.Police, Health = 6,
-                    Speed = Mathf.Min(34, simulation.Speed), Phase = ThreatPhase.Approach,
-                    RouteDistance = simulation.Distance - 60, LaneOffset = lane,
+                    Speed = simulation.Speed, Phase = ThreatPhase.Approach,
+                    RouteDistance = simulation.Distance - 40, LaneOffset = lane,
                     StartLane = lane, TargetLane = lane
                 };
                 AnnouncePolice(PursuitEvent.Approaching);
@@ -338,6 +341,34 @@ namespace Getaway.Integration
         {
             var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
             return tuning != null ? Mathf.Max(.5f, tuning.PoliceSpawnCooldownSeconds) : 30f;
+        }
+        float GetLaneChangeTrafficIntervalSeconds()
+        {
+            var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
+            return tuning != null ? Mathf.Max(.5f, tuning.LaneChangeTrafficIntervalSeconds) : 18f;
+        }
+        void SpawnLaneChangeTraffic(RouteDefinition route)
+        {
+            float interval = GetLaneChangeTrafficIntervalSeconds();
+            var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
+            float speedRampRate = tuning != null ? Mathf.Max(0, tuning.TruckSpeedRampRate) : .065f;
+            if (simulation.Elapsed < nextLaneChange || simulation.Elapsed < laneChangeRetry) return;
+            laneChangeRetry = simulation.Elapsed + Mathf.Min(1f, interval);
+            int active = 0;
+            for (int i = 0; i < Threats.Count; i++)
+                if (Threats[i].Active) admission[active++] = Threats[i];
+            long circuit = (long)System.Math.Floor(simulation.Distance / route.Length);
+            if (!EncounterDirector.TryLaneChange(route, simulation, circuit, laneChangeSequence,
+                admission, active, reachable, reachableNext, speedRampRate, out var traffic)) return;
+            for (int i = 0; i < Threats.Count; i++)
+            {
+                if (Threats[i].Active) continue;
+                traffic.Id = ++nextThreat;
+                Threats[i] = traffic;
+                laneChangeSequence++;
+                nextLaneChange = simulation.Elapsed + interval;
+                break;
+            }
         }
         void SpawnAmbient(RouteDefinition route)
         {
@@ -373,7 +404,7 @@ namespace Getaway.Integration
                 if (Threats[i].Active && Mathf.Abs(Threats[i].Z - z) < 22) return;
             Threats[slot] = new RoadThreat { Active = true, Id = ++nextThreat, Kind = kind, X = x, Z = z, LaneOffset = x, RouteDistance = simulation.Distance + z,
                 Health = kind == ThreatKind.Police ? 3 : kind == ThreatKind.Traffic ? 2 : 1,
-                Speed = kind == ThreatKind.Barricade || repair ? 0 : kind == ThreatKind.Police ? 4 : 10 };
+                Speed = kind == ThreatKind.Barricade || repair ? 0 : kind == ThreatKind.Police ? simulation.Speed : 10 };
         }
         void Shoot()
         {

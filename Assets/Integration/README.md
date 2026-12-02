@@ -40,6 +40,7 @@ is pursuing close behind; it is shared between multiplayer and Solo Debug and de
 `PoliceSpawnCooldownSeconds` controls how long after a round starts or the previous police car leaves before another police car appears. Lower values create more frequent pursuit encounters. It is shared between multiplayer and Solo Debug and defaults to 30 seconds.
 `AmbientTrafficSpawnIntervalSeconds` sets the minimum seconds between ambient AI traffic cars that the driver must avoid; lower values create denser traffic. It applies to multiplayer and Solo Debug. Safety checks can delay a spawn, and authored route encounters keep their configured timing. The default is 6 seconds.
 `TruckSpeedRampRate` sets how quickly the truck's target speed rises during a round, in speed units per second. Higher values reach the existing 42-unit speed cap sooner; it is shared between multiplayer and Solo Debug and defaults to 0.065.
+`LaneChangeTrafficIntervalSeconds` sets the repeat interval between AI cars that change lanes. They choose a starting lane at random and only move to an adjacent lane; if their path is blocked, the system tries another available adjacent lane. It is shared between multiplayer and Solo Debug and defaults to 18 seconds.
 
 ## Two-player LAN test
 

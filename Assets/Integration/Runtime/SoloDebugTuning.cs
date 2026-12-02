@@ -21,6 +21,8 @@ namespace Getaway.Integration
         [Min(.5f)] public float PoliceSpawnCooldownSeconds = 30f;
         [Tooltip("Seconds between ambient AI traffic cars that the driver must avoid. Lower values make traffic denser; authored route encounters are unchanged.")]
         [Min(.5f)] public float AmbientTrafficSpawnIntervalSeconds = 6f;
+        [Tooltip("Seconds between AI traffic cars that perform a lane change. Each change stays within an adjacent lane.")]
+        [Min(.5f)] public float LaneChangeTrafficIntervalSeconds = 18f;
 
         [Header("Driver autopilot")]
         public bool DriverAutopilotEnabled = true;

@@ -37,7 +37,7 @@ namespace Getaway.Integration
         public static PursuitEvent PoliceStep(RouteDefinition route, ref RoadThreat t, double distance, float truckX, float speed, float dt)
         {
             t.Age += dt;
-            t.Speed = Mathf.MoveTowards(t.Speed, Mathf.Min(34, speed + 4), 6 * dt);
+            t.Speed = speed;
             t.RouteDistance = System.Math.Min(t.RouteDistance + t.Speed * dt, distance - 22);
             t.LaneOffset = Mathf.MoveTowards(t.LaneOffset, truckX, .65f * dt);
             t.Z = (float)(t.RouteDistance - distance);

@@ -23,7 +23,8 @@ MonoBehaviour:
   PolicePursuitGainPerSecond: 6
   PoliceDefeatPursuitReduction: 40
   PoliceSpawnCooldownSeconds: 10
-  AmbientTrafficSpawnIntervalSeconds: 1
+  AmbientTrafficSpawnIntervalSeconds: 6
+  LaneChangeTrafficIntervalSeconds: 9
   DriverAutopilotEnabled: 1
   DriverCurveCompensation: 1
   DriverCenteringGain: 1.2
