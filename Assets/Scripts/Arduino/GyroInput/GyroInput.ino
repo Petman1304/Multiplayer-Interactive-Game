@@ -7,6 +7,7 @@
 #include <Adafruit_MPU6050.h>
 #include <Adafruit_Sensor.h>
 #include <Wire.h>
+#include <math.h>
 
 float deadzone(float data);
 
@@ -48,8 +49,9 @@ float yawOffset = -0.02;
 
 Adafruit_MPU6050 mpu;
 
-unsigned long lastMillis, currentMillis;
-float dt;
+const unsigned long sampleIntervalUs = 10000; // 100 Hz sampling & serial output
+unsigned long lastMicros;
+bool accelInitialized = false;
 
 void setup(void) {
   Serial.begin(115200);
@@ -67,7 +69,7 @@ void setup(void) {
   }
   Serial.println("MPU6050 Found!");
 
-  mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+  mpu.setAccelerometerRange(MPU6050_RANGE_2_G);
   Serial.print("Accelerometer range set to: ");
   switch (mpu.getAccelerometerRange()) {
   case MPU6050_RANGE_2_G:
@@ -83,7 +85,7 @@ void setup(void) {
     Serial.println("+-16G");
     break;
   }
-  mpu.setGyroRange(MPU6050_RANGE_1000_DEG);
+  mpu.setGyroRange(MPU6050_RANGE_500_DEG);
   Serial.print("Gyro range set to: ");
   switch (mpu.getGyroRange()) {
   case MPU6050_RANGE_250_DEG:
@@ -100,7 +102,7 @@ void setup(void) {
     break;
   }
 
-  mpu.setFilterBandwidth(MPU6050_BAND_5_HZ);
+  mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
   Serial.print("Filter bandwidth set to: ");
   switch (mpu.getFilterBandwidth()) {
   case MPU6050_BAND_260_HZ:
@@ -143,59 +145,55 @@ void setup(void) {
   pinMode(aimBtn, INPUT_PULLDOWN);
   pinMode(shootBtn, INPUT_PULLDOWN);
 
-  lastMillis = millis();
+  accelInitialized = false;
+  lastMicros = micros();
 }
 
 void loop() {
+  unsigned long nowMicros = micros();
+  unsigned long elapsedUs = nowMicros - lastMicros;
+  if (elapsedUs < sampleIntervalUs) return;
+  lastMicros = nowMicros;
+
+  float dtSec = elapsedUs * 1e-6f;
+  if (dtSec > 0.1f) dtSec = 0.01f;
+
   /* Get new sensor events with the readings */
   mpu.getEvent(&a, &g, &temp);
-  
-  Ax = a.acceleration.x / 9.81;
-  Ax = (Ax - xOffset) * xScale;
-  Ay = a.acceleration.y / 9.81;
-  Ay = (Ay - yOffset) * yScale;
-  Az = a.acceleration.z / 9.81;
-  Az = (Az - zOffset) * zScale;
 
-  pitch = atan2(Ay, sqrt(Az*Az + Ax*Ax));
-  roll = atan2(Ax, sqrt(Az*Az + Ay*Ay));
+  float rawAx = ((a.acceleration.x / 9.81f) - xOffset) * xScale;
+  float rawAy = ((a.acceleration.y / 9.81f) - yOffset) * yScale;
+  float rawAz = ((a.acceleration.z / 9.81f) - zOffset) * zScale;
 
-  currentMillis = millis();
-  dt = (currentMillis - lastMillis);
-  if(abs(g.gyro.z - yawOffset) > 0.01){
-    yaw -= (g.gyro.z - yawOffset)*dt*0.001 ;
+  if (!accelInitialized) {
+    Ax = rawAx;
+    Ay = rawAy;
+    Az = rawAz;
+    accelInitialized = true;
+  } else {
+    const float accelTau = 0.04f;
+    float alpha = dtSec / (accelTau + dtSec);
+    Ax += (rawAx - Ax) * alpha;
+    Ay += (rawAy - Ay) * alpha;
+    Az += (rawAz - Az) * alpha;
   }
-  lastMillis = currentMillis;
-  
 
-  // Serial.print("Ax:");
-  // Serial.print(Ax);
-  // Serial.print(",");
-  // Serial.print("Ay:");
-  // Serial.print(Ay);
-  // Serial.print(",");
-  // Serial.print("Az:");
-  // Serial.print(Az);
-  // Serial.print(",");
-  // Serial.print("UL:");
-  // Serial.print(1);
-  // Serial.print(",");
-  // Serial.print("IL:");
-  // Serial.println(-1);
+  pitch = atan2f(Ay, sqrtf(Az * Az + Ax * Ax));
+  roll = atan2f(Ax, sqrtf(Az * Az + Ay * Ay));
 
-  // Serial.print("roll:");
-  Serial.print(roll);
+  float gyroZ = g.gyro.z - yawOffset;
+  if (fabsf(gyroZ) > 0.015f) {
+    yaw -= gyroZ * dtSec;
+  }
+
+  Serial.print(roll, 4);
   Serial.print(",");
-  // Serial.print("pitch:");
-  Serial.print(pitch);
+  Serial.print(pitch, 4);
   Serial.print(",");
-  // Serial.print("yaw:");
-  Serial.print(yaw);
+  Serial.print(yaw, 4);
   Serial.print(",");
   Serial.print(digitalRead(aimBtn));
   Serial.print(",");
   Serial.println(digitalRead(shootBtn));
-
-  delay(50);
 }
 
