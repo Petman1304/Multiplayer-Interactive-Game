@@ -52,6 +52,12 @@ namespace Getaway.Integration
         IntegratedInput input;
         GetawayAudio audio;
         readonly Transform[,] trafficIndicators = new Transform[GetawayRules.ThreatSlots, 2];
+        public bool ExternalSimulation { get; set; }
+        RoundState externalState;
+        IReadOnlyList<RoadThreat> externalThreats;
+        IReadOnlyList<RoadThreat> currentThreats;
+        readonly List<RoadThreat> networkThreats = new(GetawayRules.ThreatSlots);
+        RoundState currentState;
         public float HitFeedback => Mathf.Clamp01((hitUntil - Time.unscaledTime) * 6);
         public float DamageFeedback => Mathf.Clamp01((damageUntil - Time.unscaledTime) * 2);
 
@@ -578,11 +584,32 @@ namespace Getaway.Integration
             foreach (float wx in new[] { -1.05f, 1.05f }) foreach (float wz in new[] { -1.42f, 1.42f })
                 Shape(PrimitiveType.Cylinder, "Wheel", root, new Vector3(wx, .38f, wz), new Vector3(.78f, .16f, .78f), black, new Vector3(0, 0, 90));
         }
+        public void PresentExternal(RoundState state, IReadOnlyList<RoadThreat> threats)
+        {
+            externalState = state;
+            externalThreats = threats;
+            PresentFrame(state, threats, true);
+        }
+
         void LateUpdate()
         {
-            if (truck == null) return;
+            if (ExternalSimulation) return;
             var session = IntegratedCrew.Session;
             RoundState state = session != null ? session.State.Value : new RoundState { Hull = GetawayRules.MaxHull };
+            networkThreats.Clear();
+            if (session != null && session.Threats != null)
+            {
+                for (int i = 0; i < session.Threats.Count; i++)
+                    networkThreats.Add(session.Threats[i]);
+            }
+            PresentFrame(state, networkThreats, session != null);
+        }
+
+        void PresentFrame(RoundState state, IReadOnlyList<RoadThreat> threats, bool connected)
+        {
+            if (truck == null) return;
+            currentState = state;
+            currentThreats = threats;
             bool snap = state.Round != lastRound || state.Phase == RoundPhase.Lobby;
             lastRound = state.Round;
             float blend = snap ? 1 : 1 - Mathf.Exp(-18 * Time.deltaTime);
@@ -629,7 +656,7 @@ namespace Getaway.Integration
             }
             for (int i = 0; i < threatViews.Length; i++)
             {
-                bool active = session != null && i < session.Threats.Count && session.Threats[i].Active;
+                bool active = threats != null && i < threats.Count && threats[i].Active;
                 if (!active)
                 {
                     if (threatViews[i] != null)
@@ -641,7 +668,7 @@ namespace Getaway.Integration
                     }
                     continue;
                 }
-                var threat = session.Threats[i]; bool fresh = threatViews[i] == null || threatIds[i] != threat.Id || threatKinds[i] != threat.Kind;
+                var threat = threats[i]; bool fresh = threatViews[i] == null || threatIds[i] != threat.Id || threatKinds[i] != threat.Kind;
                 if (fresh) BuildThreat(i, threat);
                 threatViews[i].gameObject.SetActive(true);
                 if (threat.Kind == ThreatKind.Traffic)
@@ -670,7 +697,7 @@ namespace Getaway.Integration
             }
             bool driverView = input != null && input.ViewingDriver;
             bool aim = !driverView && input != null && input.Aiming;
-            bool live = session != null && (state.Phase == RoundPhase.Playing || state.Phase == RoundPhase.Countdown || state.Phase == RoundPhase.Wrecked);
+            bool live = connected && (state.Phase == RoundPhase.Playing || state.Phase == RoundPhase.Countdown || state.Phase == RoundPhase.Wrecked);
             if (live)
             {
                 // Posisi dasar mata pemain:
@@ -734,7 +761,7 @@ namespace Getaway.Integration
             }
             lastHull = state.Hull;
             UpdateDebris(Time.deltaTime);
-            audio.Tick(state, session, truck, renderedDistance);
+            audio.Tick(state, threats, connected, truck, renderedDistance);
             for (int i = 0; i < tracers.Length; i++)
             {
                 float age=Time.unscaledTime-tracerBorn[i];bool active=Time.unscaledTime<tracerExpires[i];
@@ -784,18 +811,17 @@ namespace Getaway.Integration
         Vector3 ResolveAimPoint()
         {
             if(input==null)return View.transform.position+View.transform.forward*190;
-            var session=IntegratedCrew.Session;
             Ray aimRay = new Ray(MuzzlePosition, truck.rotation * GetawayRules.Direction(input.AimCameraYaw, input.AimPitch));
             float range = 190;
             if (new Plane(Vector3.up, new Vector3(0, 1.1f, 0)).Raycast(aimRay, out float ground)) range = Mathf.Min(range, ground);
-            for (int i = 0; i < (session!=null?session.Threats.Count:0); i++)
+            for (int i = 0; i < (currentThreats!=null?currentThreats.Count:0); i++)
             {
-                var threat = session.Threats[i];
+                var threat = currentThreats[i];
                 if (GetawayRules.Route != null) { threat.RouteDistance = renderedThreatDistances[i]; threat.LaneOffset = renderedThreatLanes[i]; }
                 if (threat.Active && !GetawayRules.IsPickup(threat.Kind))
                 {
                     float hit; var route = GetawayRules.Route;
-                    bool intersects = route != null ? RouteGeometry.Raycast(route, threat, renderedDistance, aimRay, out hit) : GetawayRules.ThreatBounds(GetawayRules.PresentedThreat(threat, session.State.Value.Distance)).IntersectRay(aimRay, out hit);
+                    bool intersects = route != null ? RouteGeometry.Raycast(route, threat, renderedDistance, aimRay, out hit) : GetawayRules.ThreatBounds(GetawayRules.PresentedThreat(threat, currentState.Distance)).IntersectRay(aimRay, out hit);
                     if (intersects && hit > 0) range = Mathf.Min(range, hit);
                 }
             }
@@ -803,8 +829,10 @@ namespace Getaway.Integration
         }
         void OnGUI()
         {
-            if (input == null || input.ViewingDriver || IntegratedCrew.Local == null ||
-                IntegratedCrew.Session == null || IntegratedCrew.Session.State.Value.Phase != RoundPhase.Playing) return;
+            bool playing = ExternalSimulation
+                ? currentState.Phase == RoundPhase.Playing
+                : IntegratedCrew.Local != null && IntegratedCrew.Session != null && IntegratedCrew.Session.State.Value.Phase == RoundPhase.Playing;
+            if (input == null || input.ViewingDriver || !playing) return;
             Vector3 point = View.WorldToScreenPoint(AimPoint);
             if (point.z <= 0) return;
             var previousColor=GUI.color;var previousMatrix=GUI.matrix;

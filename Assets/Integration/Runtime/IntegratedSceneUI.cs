@@ -1,6 +1,7 @@
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.SceneManagement;
 using Unity.Netcode;
 using Button = UnityEngine.UI.Button;
 using Image = UnityEngine.UI.Image;
@@ -150,8 +151,9 @@ namespace Getaway.Integration
             mainHost = Existing(main, "host", "HOST CREW", new Vector2(0, 10), () => { ReadFields(); game.Connect(true); });
             mainClient = Existing(main, "client", "JOIN CREW", new Vector2(0, -70), () => joining = true);
             solo = Action(main.transform, "SOLO DEBUG", new Vector2(0, -150), () => { ReadFields(); game.StartSoloDebug(); });
-            Action(main.transform, "SETTINGS", new Vector2(0, -230), () => game.OpenSettings());
-            Action(main.transform, "LEADERBOARD", new Vector2(0, -300), () => { ReadFields(); RefreshLeaderboard(); leaderboardOpen = true; });
+            Action(main.transform, "SETTINGS", new Vector2(-230, -235), () => game.OpenSettings(), 210);
+            Action(main.transform, "LEADERBOARD", new Vector2(0, -235), () => { ReadFields(); RefreshLeaderboard(); leaderboardOpen = true; }, 210);
+            Action(main.transform, "TUTORIAL", new Vector2(230, -235), () => { ReadFields(); if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening) game.Leave(false); SceneManager.LoadScene("TutorialGetaway"); }, 210);
             connect = Existing(join, "connect", "CONNECT", new Vector2(0, -35), () => { ReadFields(); game.Connect(false); });
             Action(join.transform, "BACK / CANCEL", new Vector2(0, -115), () => { if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening) game.Leave(); joining = false; });
             Action(join.transform, "SETTINGS", new Vector2(0, -195), () => game.OpenSettings());

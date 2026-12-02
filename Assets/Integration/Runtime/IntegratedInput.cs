@@ -15,9 +15,27 @@ namespace Getaway.Integration
         public bool CustomController;
         [SerializeField] SoloDebugTuning soloDebugTuning;
         public SoloDebugTuning Tuning => soloDebugTuning;
+        public bool ExternalSession { get; set; }
+        public bool ExternalDriverView { get; set; } = true;
+        public bool ExternalPlaying { get; set; }
+        public bool ExternalMenuOpen { get; set; }
+        public float ExternalSteering { get; private set; }
+        public float ExternalWalking { get; private set; }
+        public bool ExternalFire { get; private set; }
+        public bool ExternalReloadPressed { get; private set; }
+        public void ResetExternalAim(float yaw = 0f, float pitch = 4f)
+        {
+            AimYaw = yaw;
+            AimPitch = pitch;
+            aimTurnOffset = 0f;
+            DriverLookYaw = 0f;
+            DriverLookPitch = 0f;
+        }
         public bool DebugDriverCamera { get; private set; } = true;
-        public bool ViewingDriver => IntegratedCrew.Session != null && IntegratedCrew.Session.SoloDebug.Value
-            ? DebugDriverCamera : IntegratedCrew.Local != null && IntegratedCrew.Local.Role.Value == CrewRole.Driver;
+        public bool ViewingDriver => ExternalSession
+            ? ExternalDriverView
+            : IntegratedCrew.Session != null && IntegratedCrew.Session.SoloDebug.Value
+                ? DebugDriverCamera : IntegratedCrew.Local != null && IntegratedCrew.Local.Role.Value == CrewRole.Driver;
         public float DriverLookYaw { get; private set; }
         public float DriverLookPitch { get; private set; }
         public float MouseSensitivity = .12f;
@@ -142,10 +160,11 @@ namespace Getaway.Integration
         public void ChangeMode(bool custom) { DisconnectDevice(); CustomController = custom; Aiming = false; }
         void Update()
         {
+            ExternalReloadPressed = false;
             var crew = IntegratedCrew.Local; var session = IntegratedCrew.Session;
-            if (crew == null || session == null) { ReleaseCursor(); return; }
+            if (!ExternalSession && (crew == null || session == null)) { ReleaseCursor(); return; }
             var keys = Keyboard.current;
-            if (session.SoloDebug.Value && Application.isFocused && keys != null && keys.tabKey.wasPressedThisFrame)
+            if (!ExternalSession && session.SoloDebug.Value && Application.isFocused && keys != null && keys.tabKey.wasPressedThisFrame)
             {
                 DebugDriverCamera = !DebugDriverCamera;
                 crew.SendInput(0, 0, AimYaw, AimPitch, false);
@@ -161,15 +180,21 @@ namespace Getaway.Integration
                 DisconnectDevice();
                 if (reader == null) { reconnectDeviceForSoloRole = false; ConnectDevice(); }
             }
-            bool active = session.State.Value.Phase == RoundPhase.Playing && Application.isFocused && !IntegratedGetaway.MenuOpen;
+            bool playing = ExternalSession ? ExternalPlaying : session.State.Value.Phase == RoundPhase.Playing;
+            bool menuOpen = ExternalSession ? ExternalMenuOpen : IntegratedGetaway.MenuOpen;
+            bool active = playing && Application.isFocused && !menuOpen;
             Cursor.lockState = active ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !active;
             if (keys != null && keys.cKey.wasPressedThisFrame && Application.isFocused) Calibrate();
-            if (session.State.Value.Phase != RoundPhase.Playing) return;
-            if (Application.isFocused && !IntegratedGetaway.MenuOpen && keys != null && !ViewingDriver && keys.rKey.wasPressedThisFrame) crew.Reload();
+            if (!playing) { ExternalSteering = 0; ExternalWalking = 0; ExternalFire = false; return; }
+            if (Application.isFocused && !menuOpen && keys != null && !ViewingDriver && keys.rKey.wasPressedThisFrame)
+            {
+                if (ExternalSession) ExternalReloadPressed = true;
+                else crew.Reload();
+            }
             float horizontal = 0; bool fire = false;
             Aiming = false;
-            if (Application.isFocused && !IntegratedGetaway.MenuOpen)
+            if (Application.isFocused && !menuOpen)
             {
                 if (CustomController)
                 {
@@ -263,6 +288,15 @@ namespace Getaway.Integration
             }
             aimTurnOffset = Mathf.MoveTowardsAngle(aimTurnOffset,
                 Aiming && !ViewingDriver ? 180f : 0f, 720f * Time.unscaledDeltaTime);
+            if (ExternalSession)
+            {
+                float driverInputScale = soloDebugTuning != null ? soloDebugTuning.DriverInputSensitivityMultiplier : 1f;
+                float shooterInputScale = soloDebugTuning != null ? soloDebugTuning.ShooterBalanceInputMultiplier : 1f;
+                ExternalSteering = ViewingDriver ? Mathf.Clamp(horizontal * SteeringSensitivity * driverInputScale, -1, 1) : 0f;
+                ExternalWalking = ViewingDriver ? 0f : horizontal * shooterInputScale * ShooterHorizontalDirection;
+                ExternalFire = !ViewingDriver && fire;
+                return;
+            }
             if (Time.unscaledTime < nextSend) return;
             nextSend = Time.unscaledTime + .04f;
             bool driver = crew.Role.Value == CrewRole.Driver;
@@ -304,6 +338,9 @@ namespace Getaway.Integration
                     AimCameraYaw, AimPitch, fire);
             }
         }
+
+        public static float ComputeAutoDriverSteering(RoundState state, SoloDebugTuning tuning) => AutomatedDriverSteering(state, tuning);
+        public static float ComputeAutoShooterBalance(RoundState state, SoloDebugTuning tuning) => AutomatedShooterBalance(state, tuning);
 
         static float AutomatedDriverSteering(RoundState state, SoloDebugTuning tuning)
         {

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Getaway.Integration
@@ -85,11 +86,23 @@ namespace Getaway.Integration
             return cues;
         }
 
+        readonly List<RoadThreat> sessionThreatsBuffer = new(GetawayRules.ThreatSlots);
+
         public void Tick(RoundState state, IntegratedCrew session, Transform truck, double presentationDistance)
         {
+            sessionThreatsBuffer.Clear();
+            if (session != null && session.Threats != null)
+            {
+                for (int i = 0; i < session.Threats.Count; i++)
+                    sessionThreatsBuffer.Add(session.Threats[i]);
+            }
+            Tick(state, sessionThreatsBuffer, session != null, truck, presentationDistance);
+        }
+
+        public void Tick(RoundState state, IReadOnlyList<RoadThreat> threats, bool connected, Transform truck, double presentationDistance)
+        {
             if (!initialized) return;
-            bool playing = session != null && state.Phase == RoundPhase.Playing;
-            bool connected = session != null;
+            bool playing = connected && state.Phase == RoundPhase.Playing;
             bool focused = Application.isFocused;
             bool menu = IntegratedGetaway.MenuOpen;
             float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
@@ -111,10 +124,10 @@ namespace Getaway.Integration
                 if (second > 0 && second != countdown) { countdown = second; Effect(7, .35f); }
             }
             float policeGap = 1000;
-            if (playing)
-                for (int i = 0; i < session.Threats.Count && i < passingIds.Length; i++)
+            if (playing && threats != null)
+                for (int i = 0; i < threats.Count && i < passingIds.Length; i++)
                 {
-                    var threat = session.Threats[i];
+                    var threat = threats[i];
                     if (!threat.Active) { passingIds[i] = 0; continue; }
                     float relative = (float)(threat.RouteDistance - state.Distance);
                     if (threat.Kind == ThreatKind.Police)
