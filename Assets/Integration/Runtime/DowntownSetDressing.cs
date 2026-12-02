@@ -55,9 +55,62 @@ namespace Getaway.Integration
             Object.DestroyImmediate(go); return mesh;
         }
 
+        public struct StaticRoadObstacle { public float X, Z, HalfWidth, HalfLength; public int ChildIndex; public bool IsBarricade; }
+        static readonly List<StaticRoadObstacle>[] SectionObstacles = {
+            new List<StaticRoadObstacle>(), new List<StaticRoadObstacle>(), new List<StaticRoadObstacle>(),
+            new List<StaticRoadObstacle>(), new List<StaticRoadObstacle>(), new List<StaticRoadObstacle>()
+        };
+        CitySectionKind currentKind;
+        static double lastHitObstacleTag = -1;
+
+        public static bool CheckRoadObstacleHit(RouteDefinition route, int seed, double prevDist, double dist, float prevTruckX, float truckX,
+            out long hitTileIndex, out int hitChildIndex, out bool isBarricade)
+        {
+            hitTileIndex = 0; hitChildIndex = -1; isBarricade = false;
+            if (route == null) return false;
+            if (dist < prevDist) lastHitObstacleTag = -1;
+            // Check both current tile and next tile in case the truck nose crosses a 100m tile boundary
+            for (long offset = 0; offset <= 1; offset++)
+            {
+                long tileIndex = (long)System.Math.Floor(dist / 100d) + offset;
+                double tileStart = tileIndex * 100d;
+                int variant = (int)route.SectionAt(tileStart + 50);
+                if (variant <= 1) variant = (variant + (EncounterDirector.Lane(seed, 0, (int)(tileIndex % int.MaxValue)) == 0 ? 1 : 0)) % 2;
+                var list = SectionObstacles[variant];
+                float localPrevZ = (float)(prevDist - tileStart);
+                float localZ = (float)(dist - tileStart);
+                // Truck nose reaches +4m ahead of truck origin
+                float truckHalfW = GetawayRules.TruckCollisionSize.x * 0.45f;
+                float minZ = Mathf.Min(localPrevZ, localZ) - 3.5f;
+                float maxZ = Mathf.Max(localPrevZ, localZ) + 4.2f;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var obs = list[i];
+                    if (Mathf.Abs(obs.X) > 6.8f) continue;
+                    double obsTag = tileIndex * 100 + i;
+                    if (System.Math.Abs(obsTag - lastHitObstacleTag) < 0.1) continue;
+                    if (obs.Z + obs.HalfLength >= minZ && obs.Z - obs.HalfLength <= maxZ)
+                    {
+                        float avgTruckX = (prevTruckX + truckX) * 0.5f;
+                        if (Mathf.Abs(obs.X - avgTruckX) <= truckHalfW + obs.HalfWidth)
+                        {
+                            lastHitObstacleTag = obsTag;
+                            hitTileIndex = tileIndex;
+                            hitChildIndex = obs.ChildIndex;
+                            isBarricade = obs.IsBarricade;
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
         /// <summary>Call while the module is still active (TextMeshPro must awaken) and before anchors are captured.</summary>
         public void Apply(Transform module, CitySectionKind kind)
         {
+            currentKind = kind;
+            SectionObstacles[(int)kind].Clear();
             random = new System.Random(1009 + (int)kind * 7919); ad = (int)kind * 3;
             Skyline(module);
             switch (kind)
@@ -331,7 +384,8 @@ namespace Getaway.Integration
             // Flanking traffic cones next to the barricade
             ConeSingle(new Vector3(-1.35f, y, .25f));
             ConeSingle(new Vector3(1.35f, y, -.20f));
-            Emit(m, "Detail police barricade", new Vector3(x, 0, z), yaw, true);
+            var emitted = Emit(m, "Detail police barricade", new Vector3(x, 0, z), yaw, true);
+            SectionObstacles[(int)currentKind].Add(new StaticRoadObstacle { X = x, Z = z, HalfWidth = 1.4f, HalfLength = 0.8f, ChildIndex = emitted.GetSiblingIndex(), IsBarricade = true });
         }
         void ConeSingle(Vector3 pos)
         {
@@ -385,7 +439,8 @@ namespace Getaway.Integration
             // Wheels
             foreach (float wx in new[] { -.96f, .96f }) foreach (float wz in new[] { -1.42f, 1.42f })
                 Add(cylinder, new Vector3(wx, y + .36f, wz), new Vector3(.74f, .14f, .74f), Black, new Vector3(0, 0, 90));
-            Emit(m, "Detail police car", new Vector3(x, 0, z), yaw, true);
+            var emittedCar = Emit(m, "Detail police car", new Vector3(x, 0, z), yaw, true);
+            SectionObstacles[(int)currentKind].Add(new StaticRoadObstacle { X = x, Z = z, HalfWidth = 1.35f, HalfLength = 2.4f, ChildIndex = emittedCar.GetSiblingIndex(), IsBarricade = false });
         }
         void Chevron(Transform m, float x, float z, int direction)
         {
@@ -423,9 +478,10 @@ namespace Getaway.Integration
             Crates(m, -8.8f, 22);
             SpilledProduce(m, -1, 44);
             SpilledProduce(m, 1, 74);
-            Barricade(m, -4.5f, 18, 18f);
-            Barricade(m, -4.5f, 68, -22f);
-            PoliceCar(m, -3.5f, 38, 22f, 1);
+            // Satu barikade di tepi trotoar & satu di bahu lajur kiri supaya 2 lajur lainnya lega untuk manuver
+            Barricade(m, -9.2f, 18, 18f);
+            Barricade(m, 9.2f, 68, -22f);
+            PoliceCar(m, -8.8f, 38, 22f, 1);
             CrashDebris(m, -8.8f, 35, -1);
             Add(cylinder, new Vector3(0, .18f + .35f, 0), new Vector3(.32f, .35f, .32f), SirenRed); Add(sphere, new Vector3(0, .18f + .72f, 0), Vector3.one * .3f, SirenRed);
             Emit(m, "Detail hydrant", new Vector3(9.2f, 0, 60), 0, true);
@@ -441,7 +497,7 @@ namespace Getaway.Integration
             SpilledProduce(m, -1, 18);
             SpilledProduce(m, 1, 82);
             Barricade(m, 9.2f, 32, -16f);
-            PoliceCar(m, 8.5f, 24, -20f, -1);
+            PoliceCar(m, 8.8f, 24, -20f, -1);
             CrashDebris(m, 8.9f, 28, 1);
         }
         void Bend(Transform m, int direction)
@@ -457,22 +513,21 @@ namespace Getaway.Integration
             foreach (float z in new[] { 30f, 70f }) Tree(m, -outer * 12.6f, z);
             SpilledProduce(m, outer, 36);
             Barricade(m, outer * 9.0f, 52, -outer * 20f);
-            PoliceCar(m, outer * 8.6f, 64, outer * 24f, -outer);
+            PoliceCar(m, outer * 8.8f, 64, outer * 24f, -outer);
         }
         void Roadblock(Transform m)
         {
-            foreach (float z in new[] { 38f, 54f, 70f })
-            {
-                Barricade(m, -3.5f, z, 20f);
-                Barricade(m, 3.5f, z + 4, -20f);
-            }
-            Cones(m, 8.6f, 86, 5);
-            PoliceCar(m, -4.0f, 46, 24f, 1);
-            PoliceCar(m, 4.0f, 64, -22f, -1);
-            CrashDebris(m, -8.8f, 42, -1);
-            CrashDebris(m, 8.8f, 60, 1);
+            // Hanya 1 blokade di lajur kiri (z=34) dan 1 mobil polisi di lajur kanan (z=78) dengan jarak 44m yang sangat lega
+            Barricade(m, -5.2f, 34f, 18f);
+            PoliceCar(m, 5.2f, 78f, -22f, -1);
+            // Dekorasi barikade tambahan di atas trotoar luar agar tetap ramai secara visual tanpa menutup jalan
+            Barricade(m, -9.2f, 52f, 15f);
+            Barricade(m, 9.2f, 56f, -15f);
+            Cones(m, 8.8f, 88, 4);
+            CrashDebris(m, -8.8f, 38, -1);
+            CrashDebris(m, 8.8f, 74, 1);
             SpilledProduce(m, -1, 24);
-            SpilledProduce(m, 1, 78);
+            SpilledProduce(m, 1, 82);
             const float y = .18f;
             Box(new Vector3(0, y + 1.3f, 0), new Vector3(2.2f, 2.6f, 2.2f), White);
             Box(new Vector3(0, y + 1.7f, 0), new Vector3(2.26f, .8f, 2.26f), GlassDark);

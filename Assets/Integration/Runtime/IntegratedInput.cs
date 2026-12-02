@@ -15,18 +15,50 @@ namespace Getaway.Integration
         public bool CustomController;
         [SerializeField] SoloDebugTuning soloDebugTuning;
         public SoloDebugTuning Tuning => soloDebugTuning;
+        public bool ExternalSession { get; set; }
+        public bool ExternalDriverView { get; set; } = true;
+        public bool ExternalPlaying { get; set; }
+        public bool ExternalMenuOpen { get; set; }
+        public float ExternalSteering { get; private set; }
+        public float ExternalWalking { get; private set; }
+        public bool ExternalFire { get; private set; }
+        public bool ExternalReloadPressed { get; private set; }
+        public void ResetExternalAim(float yaw = 0f, float pitch = 4f)
+        {
+            AimYaw = yaw;
+            AimPitch = pitch;
+            aimTurnOffset = 0f;
+            DriverLookYaw = 0f;
+            DriverLookPitch = 0f;
+        }
         public bool DebugDriverCamera { get; private set; } = true;
-        public bool ViewingDriver => IntegratedCrew.Session != null && IntegratedCrew.Session.SoloDebug.Value
-            ? DebugDriverCamera : IntegratedCrew.Local != null && IntegratedCrew.Local.Role.Value == CrewRole.Driver;
+        public bool ViewingDriver => ExternalSession
+            ? ExternalDriverView
+            : IntegratedCrew.Session != null && IntegratedCrew.Session.SoloDebug.Value
+                ? DebugDriverCamera : IntegratedCrew.Local != null && IntegratedCrew.Local.Role.Value == CrewRole.Driver;
         public float DriverLookYaw { get; private set; }
         public float DriverLookPitch { get; private set; }
         public float MouseSensitivity = .12f;
         public string Port = "";
         public float SteeringFullScale = 1.57f;
         public bool InvertSteering;
+        [Header("Gyro smoothing")]
+        [Tooltip("Base low-pass cutoff (Hz) when holding the gyro steady. Lower values reduce jitter more.")]
+        [Min(.1f)] public float GyroMinCutoff = 1.5f;
+        [Tooltip("Responsiveness boost proportional to angular speed (Hz per deg/s). Higher values reduce lag during fast turns.")]
+        [Min(0f)] public float GyroBeta = 0.08f;
+        [Tooltip("Low-pass cutoff (Hz) for angular speed estimation.")]
+        [Min(.1f)] public float GyroDerivativeCutoff = 1.0f;
+        [Tooltip("Angular hysteresis deadband in degrees to suppress micro-jitter and 2-decimal serial quantization.")]
+        [Min(0f)] public float GyroDeadbandDegrees = 0.45f;
         public string DeviceStatus { get { lock (gate) return deviceStatus; } }
+        public CrewRole DetectedRole { get { lock (gate) return detectedRole; } }
+        public bool IsAutoDetecting { get { lock (gate) return autoDetecting; } }
         public bool Aiming { get; private set; }
         public float AimYaw { get; private set; }
+        float aimTurnOffset;
+        public float AimCameraYaw => GetawayRules.NormalizeYaw(AimYaw + aimTurnOffset);
+        float ShooterHorizontalDirection => Mathf.Cos(AimCameraYaw * Mathf.Deg2Rad) < 0 ? -1f : 1f;
         public float AimPitch { get; private set; } = 4;
         readonly object gate = new();
         Thread reader;
@@ -35,9 +67,16 @@ namespace Getaway.Integration
         Vector3 sample, neutral;
         bool aimButton, shootButton;
         long sampleTime;
+        int sampleSequence;
+        bool resetGyroFilters = true;
+        GyroAxisFilter rollFilter, pitchFilter, yawFilter;
+        int lastAppliedSequence;
+        long lastAppliedSampleTime;
         float nextSend;
         bool calibrateNext;
         bool reconnectDeviceForSoloRole;
+        CrewRole detectedRole = CrewRole.None;
+        bool autoDetecting;
         void Awake() { Instance = this; }
         public bool HasFreshSample
         {
@@ -48,16 +87,107 @@ namespace Getaway.Integration
         {
             DisconnectDevice();
             if (reader != null) return;
-            var crew = IntegratedCrew.Local;
-            if (crew == null || crew.Role.Value == CrewRole.None) { SetStatus("Choose your role before connecting hardware."); return; }
+            bool shooter;
+            if (ExternalSession)
+            {
+                shooter = !ExternalDriverView;
+            }
+            else
+            {
+                var crew = IntegratedCrew.Local;
+                if (crew == null || crew.Role.Value == CrewRole.None) { SetStatus("Choose your role before connecting hardware."); return; }
+                shooter = crew.Role.Value == CrewRole.Shooter;
+                var session = IntegratedCrew.Session;
+                if (session != null && session.SoloDebug.Value) shooter = !DebugDriverCamera;
+            }
             if (string.IsNullOrWhiteSpace(Port)) { SetStatus("Enter a serial port, e.g. COM3 or /dev/ttyACM0."); return; }
-            bool shooter = crew.Role.Value == CrewRole.Shooter;
-            var session = IntegratedCrew.Session;
-            if (session != null && session.SoloDebug.Value) shooter = !DebugDriverCamera;
             string port = Port.Trim();
             stop = false; calibrateNext = true;
             reader = new Thread(() => ReadDevice(port, shooter)) { IsBackground = true, Name = "Getaway custom controller" };
             reader.Start();
+        }
+        public void AutoDetectDevice(CrewRole? expectedRole = null)
+        {
+            DisconnectDevice();
+            if (reader != null) return;
+            string[] rawPorts = SerialPort.GetPortNames();
+            if (rawPorts == null || rawPorts.Length == 0)
+            {
+                SetStatus("No serial ports found on this device.");
+                return;
+            }
+            var ports = new System.Collections.Generic.List<string>(rawPorts.Length);
+            if (!string.IsNullOrWhiteSpace(Port))
+            {
+                string preferred = Port.Trim();
+                foreach (var p in rawPorts)
+                    if (string.Equals(p, preferred, StringComparison.OrdinalIgnoreCase)) ports.Add(p);
+            }
+            foreach (var p in rawPorts)
+                if (!ports.Contains(p)) ports.Add(p);
+
+            stop = false; calibrateNext = true;
+            lock (gate) { autoDetecting = true; detectedRole = CrewRole.None; deviceStatus = "Scanning serial ports…"; }
+            reader = new Thread(() => AutoDetectWorker(ports, expectedRole)) { IsBackground = true, Name = "Getaway controller auto-detect" };
+            reader.Start();
+        }
+        void AutoDetectWorker(System.Collections.Generic.List<string> ports, CrewRole? expectedRole)
+        {
+            string foundPort = null;
+            bool foundShooter = false;
+            try
+            {
+                foreach (string port in ports)
+                {
+                    if (stop) return;
+                    SetStatus($"Scanning {port}…");
+                    if ((expectedRole == null || expectedRole == CrewRole.Shooter) && ProbePort(port, 115200, true))
+                    {
+                        foundPort = port; foundShooter = true; break;
+                    }
+                    if (stop) return;
+                    if ((expectedRole == null || expectedRole == CrewRole.Driver) && ProbePort(port, 9600, false))
+                    {
+                        foundPort = port; foundShooter = false; break;
+                    }
+                }
+            }
+            finally
+            {
+                lock (gate) { autoDetecting = false; }
+            }
+            if (stop) return;
+            if (foundPort == null)
+            {
+                SetStatus(expectedRole.HasValue
+                    ? $"No {expectedRole.Value} controller found. Check USB or port."
+                    : "No controller detected. Check USB or enter port manually.");
+                return;
+            }
+            Port = foundPort;
+            lock (gate) { detectedRole = foundShooter ? CrewRole.Shooter : CrewRole.Driver; }
+            ReadDevice(foundPort, foundShooter);
+        }
+        bool ProbePort(string port, int baud, bool shooter)
+        {
+            try
+            {
+                using var serial = new SerialPort(port, baud) { ReadTimeout = 120, WriteTimeout = 100 };
+                serial.Open();
+                serial.DiscardInBuffer();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                bool skippedFirst = false;
+                while (!stop && sw.ElapsedMilliseconds < 650)
+                {
+                    string line;
+                    try { line = serial.ReadLine(); } catch (TimeoutException) { continue; }
+                    if (!skippedFirst) { skippedFirst = true; continue; }
+                    if (line.Length <= 160 && TryParseSample(line, shooter, out _, out _, out _))
+                        return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
         }
         public void DisconnectDevice()
         {
@@ -69,7 +199,7 @@ namespace Getaway.Integration
                 return;
             }
             reader = null;
-            lock (gate) { sampleTime = 0; deviceStatus = "Not connected"; }
+            lock (gate) { sampleTime = 0; sampleSequence = 0; resetGyroFilters = true; autoDetecting = false; detectedRole = CrewRole.None; deviceStatus = "Not connected"; }
         }
         void SetStatus(string value) { lock (gate) deviceStatus = value; }
         void ReadDevice(string port, bool shooter)
@@ -77,24 +207,28 @@ namespace Getaway.Integration
             try
             {
                 using var serial = new SerialPort(port, shooter ? 115200 : 9600) { ReadTimeout = 100, WriteTimeout = 100 };
-                serial.Open(); SetStatus("Connected • waiting for controller data");
+                serial.Open();
+                serial.DiscardInBuffer();
+                SetStatus("Connected • waiting for controller data");
                 while (!stop)
                 {
                     string line;
                     try { line = serial.ReadLine(); } catch (TimeoutException) { continue; }
                     if (line.Length > 160) continue;
                     if (!TryParseSample(line, shooter, out Vector3 value, out bool aim, out bool shoot)) continue;
+                    long now = System.Diagnostics.Stopwatch.GetTimestamp();
                     lock (gate)
                     {
                         sample = value; aimButton = aim; shootButton = shoot;
-                        sampleTime = System.Diagnostics.Stopwatch.GetTimestamp();
-                        if (calibrateNext) { neutral = sample; calibrateNext = false; }
+                        sampleTime = now;
+                        sampleSequence++;
+                        if (calibrateNext) { neutral = sample; calibrateNext = false; resetGyroFilters = true; }
                         deviceStatus = shooter ? "Gyro connected • 115200 baud" : "Steering connected • 9600 baud";
                     }
                 }
             }
             catch (Exception error) { SetStatus("Controller unavailable: " + error.Message); }
-            finally { lock (gate) sampleTime = 0; }
+            finally { lock (gate) { sampleTime = 0; resetGyroFilters = true; } }
         }
         public static bool TryParseSample(string line, bool shooter, out Vector3 value, out bool aim, out bool shoot)
         {
@@ -110,14 +244,22 @@ namespace Getaway.Integration
                 !int.TryParse(fields[4], out int s) || (s != 0 && s != 1)) return false;
             value = new Vector3(x, y, z); aim = a == 1; shoot = s == 1; return true;
         }
-        public void Calibrate() { lock (gate) { if (sampleTime != 0) neutral = sample; else calibrateNext = true; } }
+        public void Calibrate()
+        {
+            lock (gate)
+            {
+                if (sampleTime != 0) { neutral = sample; resetGyroFilters = true; }
+                else calibrateNext = true;
+            }
+        }
         public void ChangeMode(bool custom) { DisconnectDevice(); CustomController = custom; Aiming = false; }
         void Update()
         {
+            ExternalReloadPressed = false;
             var crew = IntegratedCrew.Local; var session = IntegratedCrew.Session;
-            if (crew == null || session == null) return;
+            if (!ExternalSession && (crew == null || session == null)) { ReleaseCursor(); return; }
             var keys = Keyboard.current;
-            if (session.SoloDebug.Value && Application.isFocused && keys != null && keys.tabKey.wasPressedThisFrame)
+            if (!ExternalSession && session.SoloDebug.Value && Application.isFocused && keys != null && keys.tabKey.wasPressedThisFrame)
             {
                 DebugDriverCamera = !DebugDriverCamera;
                 crew.SendInput(0, 0, AimYaw, AimPitch, false);
@@ -133,29 +275,86 @@ namespace Getaway.Integration
                 DisconnectDevice();
                 if (reader == null) { reconnectDeviceForSoloRole = false; ConnectDevice(); }
             }
-            bool active = session.State.Value.Phase == RoundPhase.Playing && Application.isFocused && !IntegratedGetaway.MenuOpen;
+            bool playing = ExternalSession ? ExternalPlaying : session.State.Value.Phase == RoundPhase.Playing;
+            bool menuOpen = ExternalSession ? ExternalMenuOpen : IntegratedGetaway.MenuOpen;
+            bool active = playing && Application.isFocused && !menuOpen;
             Cursor.lockState = active ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !active;
             if (keys != null && keys.cKey.wasPressedThisFrame && Application.isFocused) Calibrate();
-            if (session.State.Value.Phase != RoundPhase.Playing) return;
-            if (Application.isFocused && !IntegratedGetaway.MenuOpen && keys != null && !ViewingDriver && keys.rKey.wasPressedThisFrame) crew.Reload();
+            if (!playing) { ExternalSteering = 0; ExternalWalking = 0; ExternalFire = false; return; }
+            if (Application.isFocused && !menuOpen && keys != null && !ViewingDriver && keys.rKey.wasPressedThisFrame)
+            {
+                if (ExternalSession) ExternalReloadPressed = true;
+                else crew.Reload();
+            }
             float horizontal = 0; bool fire = false;
             Aiming = false;
-            if (Application.isFocused && !IntegratedGetaway.MenuOpen)
+            if (Application.isFocused && !menuOpen)
             {
                 if (CustomController)
                 {
+                    bool fresh;
+                    Vector3 currentSample, currentNeutral;
+                    bool currentAim, currentShoot, doReset;
+                    long currentSampleTime;
+                    int currentSequence;
                     lock (gate)
                     {
-                        if (sampleTime != 0 && Age(sampleTime) < .5)
+                        currentSampleTime = sampleTime;
+                        fresh = currentSampleTime != 0 && Age(currentSampleTime) < .5;
+                        currentSample = sample;
+                        currentNeutral = neutral;
+                        currentAim = aimButton;
+                        currentShoot = shootButton;
+                        currentSequence = sampleSequence;
+                        doReset = resetGyroFilters;
+                        resetGyroFilters = false;
+                    }
+                    if (!fresh || doReset || ViewingDriver)
+                    {
+                        rollFilter.Reset();
+                        pitchFilter.Reset();
+                        yawFilter.Reset();
+                        lastAppliedSampleTime = 0;
+                        lastAppliedSequence = 0;
+                    }
+                    if (fresh)
+                    {
+                        Vector3 centered = currentSample - currentNeutral;
+                        if (ViewingDriver)
                         {
-                            Vector3 centered = sample - neutral;
-                            horizontal = ViewingDriver
-                                ? GetawayRules.Axis(centered.x / Mathf.Max(.01f, SteeringFullScale) * (InvertSteering ? -1 : 1), .05f)
-                                : GetawayRules.Axis(-centered.x / .45f, .1f);
-                            AimYaw = GetawayRules.NormalizeYaw(Mathf.DeltaAngle(neutral.z * Mathf.Rad2Deg, sample.z * Mathf.Rad2Deg));
-                            AimPitch = Mathf.Clamp(-centered.y * Mathf.Rad2Deg + 4, -25, 60);
-                            Aiming = aimButton; fire = shootButton;
+                            horizontal = GetawayRules.Axis(centered.x / Mathf.Max(.01f, SteeringFullScale) * (InvertSteering ? -1 : 1), .05f);
+                        }
+                        else
+                        {
+                            bool newPacket = currentSequence != lastAppliedSequence;
+                            float frameDt = Time.unscaledDeltaTime;
+                            float packetDt = lastAppliedSampleTime != 0
+                                ? (float)((currentSampleTime - lastAppliedSampleTime) / (double)System.Diagnostics.Stopwatch.Frequency)
+                                : frameDt;
+                            if (newPacket)
+                            {
+                                lastAppliedSequence = currentSequence;
+                                lastAppliedSampleTime = currentSampleTime;
+                            }
+                            float sinceLastPacket = (float)Age(currentSampleTime);
+
+                            float rawRollDeg = centered.x * Mathf.Rad2Deg;
+                            float rawPitchDeg = Mathf.Clamp(-centered.y * Mathf.Rad2Deg + 4f, -25f, 60f);
+                            float rawYawDeg = GetawayRules.NormalizeYaw(Mathf.DeltaAngle(currentNeutral.z * Mathf.Rad2Deg, currentSample.z * Mathf.Rad2Deg));
+
+                            float smoothRollDeg = rollFilter.Step(rawRollDeg, newPacket, packetDt, frameDt, sinceLastPacket,
+                                GyroMinCutoff, GyroBeta, GyroDerivativeCutoff, GyroDeadbandDegrees, false);
+                            float smoothPitchDeg = pitchFilter.Step(rawPitchDeg, newPacket, packetDt, frameDt, sinceLastPacket,
+                                GyroMinCutoff, GyroBeta, GyroDerivativeCutoff, GyroDeadbandDegrees, false);
+                            float smoothYawDeg = yawFilter.Step(rawYawDeg, newPacket, packetDt, frameDt, sinceLastPacket,
+                                GyroMinCutoff, GyroBeta, GyroDerivativeCutoff, GyroDeadbandDegrees, true);
+
+                            horizontal = GetawayRules.Axis(-(smoothRollDeg * Mathf.Deg2Rad) / .45f, .1f);
+                            AimYaw = smoothYawDeg;
+                            AimPitch = Mathf.Clamp(smoothPitchDeg, -25f, 60f);
+                            Aiming = currentAim;
+                            fire = currentShoot;
                         }
                     }
                 }
@@ -182,6 +381,17 @@ namespace Getaway.Integration
                     }
                 }
             }
+            aimTurnOffset = Mathf.MoveTowardsAngle(aimTurnOffset,
+                Aiming && !ViewingDriver ? 180f : 0f, 720f * Time.unscaledDeltaTime);
+            if (ExternalSession)
+            {
+                float driverInputScale = soloDebugTuning != null ? soloDebugTuning.DriverInputSensitivityMultiplier : 1f;
+                float shooterInputScale = soloDebugTuning != null ? soloDebugTuning.ShooterBalanceInputMultiplier : 1f;
+                ExternalSteering = ViewingDriver ? Mathf.Clamp(horizontal * SteeringSensitivity * driverInputScale, -1, 1) : 0f;
+                ExternalWalking = ViewingDriver ? 0f : horizontal * shooterInputScale * ShooterHorizontalDirection;
+                ExternalFire = !ViewingDriver && fire;
+                return;
+            }
             if (Time.unscaledTime < nextSend) return;
             nextSend = Time.unscaledTime + .04f;
             bool driver = crew.Role.Value == CrewRole.Driver;
@@ -189,7 +399,7 @@ namespace Getaway.Integration
             {
                 // Solo Debug assigns the player one seat. The unoccupied seat gets a lightweight local autopilot.
                 var state = session.State.Value;
-                float steering = 0, walking = 0, outputYaw = AimYaw, outputPitch = AimPitch;
+                float steering = 0, walking = 0, outputYaw = AimCameraYaw, outputPitch = AimPitch;
                 bool outputFire = false;
                 if (ViewingDriver)
                 {
@@ -209,7 +419,7 @@ namespace Getaway.Integration
                     if (soloDebugTuning == null || soloDebugTuning.DriverAutopilotEnabled)
                         steering = AutomatedDriverSteering(state, soloDebugTuning);
                     float shooterInputScale = soloDebugTuning != null ? soloDebugTuning.ShooterBalanceInputMultiplier : 1f;
-                    walking = horizontal * shooterInputScale;
+                    walking = horizontal * shooterInputScale * ShooterHorizontalDirection;
                     outputFire = fire;
                 }
                 crew.SendInput(steering, walking, outputYaw, outputPitch, outputFire);
@@ -219,9 +429,13 @@ namespace Getaway.Integration
                 float driverInputScale = soloDebugTuning != null ? soloDebugTuning.DriverInputSensitivityMultiplier : 1f;
                 float shooterInputScale = soloDebugTuning != null ? soloDebugTuning.ShooterBalanceInputMultiplier : 1f;
                 crew.SendInput(driver ? Mathf.Clamp(horizontal * SteeringSensitivity * driverInputScale, -1, 1) : 0,
-                    driver ? 0 : horizontal * shooterInputScale, AimYaw, AimPitch, fire);
+                    driver ? 0 : horizontal * shooterInputScale * ShooterHorizontalDirection,
+                    AimCameraYaw, AimPitch, fire);
             }
         }
+
+        public static float ComputeAutoDriverSteering(RoundState state, SoloDebugTuning tuning) => AutomatedDriverSteering(state, tuning);
+        public static float ComputeAutoShooterBalance(RoundState state, SoloDebugTuning tuning) => AutomatedShooterBalance(state, tuning);
 
         static float AutomatedDriverSteering(RoundState state, SoloDebugTuning tuning)
         {
@@ -289,10 +503,93 @@ namespace Getaway.Integration
             if (found && autoFire && state.Ammo > 0 && state.ReloadTime <= 0) return (bestYaw, bestPitch, true);
             return (found ? bestYaw : 0, found ? bestPitch : 4, false);
         }
+        public void ReleaseCursor()
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
         void OnDisable()
         {
-            DisconnectDevice(); Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+            DisconnectDevice(); ReleaseCursor();
             if (Instance == this) Instance = null;
+        }
+    }
+
+    /// <summary>Adaptive One-Euro filter with hysteresis deadband for jitter-free serial gyro angles.</summary>
+    public struct GyroAxisFilter
+    {
+        bool initialized;
+        float anchor;
+        float filteredRate;
+        public float Value { get; private set; }
+
+        public void Reset()
+        {
+            initialized = false;
+            anchor = 0f;
+            filteredRate = 0f;
+            Value = 0f;
+        }
+
+        public float Step(float raw, bool newPacket, float packetDt, float frameDt, float sinceLastPacket,
+            float minCutoff, float beta, float derivativeCutoff, float deadband, bool wrapping)
+        {
+            if (!GetawayRules.Finite(raw)) return Value;
+            float normalizedRaw = wrapping ? GetawayRules.NormalizeYaw(raw) : raw;
+            if (!initialized)
+            {
+                initialized = true;
+                anchor = normalizedRaw;
+                filteredRate = 0f;
+                Value = normalizedRaw;
+                return Value;
+            }
+
+            float safeFrameDt = Mathf.Clamp(frameDt, 0.0001f, 0.1f);
+            float safeDerivativeCutoff = Mathf.Max(0.1f, derivativeCutoff);
+            float safeDeadband = Mathf.Max(0f, deadband);
+
+            if (newPacket)
+            {
+                float previousAnchor = anchor;
+                float delta = wrapping ? Mathf.DeltaAngle(anchor, normalizedRaw) : normalizedRaw - anchor;
+                if (Mathf.Abs(delta) > safeDeadband)
+                {
+                    float shifted = normalizedRaw - Mathf.Sign(delta) * safeDeadband;
+                    anchor = wrapping ? GetawayRules.NormalizeYaw(shifted) : shifted;
+                }
+
+                float safePacketDt = Mathf.Clamp(packetDt, 0.002f, 0.25f);
+                float step = wrapping ? Mathf.DeltaAngle(previousAnchor, anchor) : anchor - previousAnchor;
+                float instantRate = step / safePacketDt;
+                float rateAlpha = SmoothingAlpha(safePacketDt, safeDerivativeCutoff);
+                filteredRate = Mathf.Lerp(filteredRate, instantRate, rateAlpha);
+            }
+            else if (sinceLastPacket > 0.08f)
+            {
+                float rateAlpha = SmoothingAlpha(safeFrameDt, safeDerivativeCutoff);
+                filteredRate = Mathf.Lerp(filteredRate, 0f, rateAlpha);
+            }
+
+            float cutoff = Mathf.Max(0.1f, minCutoff) + Mathf.Max(0f, beta) * Mathf.Abs(filteredRate);
+            float alpha = SmoothingAlpha(safeFrameDt, cutoff);
+            if (wrapping)
+            {
+                float error = Mathf.DeltaAngle(Value, anchor);
+                Value = GetawayRules.NormalizeYaw(Value + error * alpha);
+            }
+            else
+            {
+                Value = Mathf.Lerp(Value, anchor, alpha);
+            }
+            return Value;
+        }
+
+        static float SmoothingAlpha(float dt, float cutoffHz)
+        {
+            if (dt <= 0f || cutoffHz <= 0f) return 1f;
+            float tau = 1f / (2f * Mathf.PI * cutoffHz);
+            return 1f - Mathf.Exp(-dt / tau);
         }
     }
 }

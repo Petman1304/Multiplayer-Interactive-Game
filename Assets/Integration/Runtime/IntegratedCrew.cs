@@ -32,7 +32,8 @@ namespace Getaway.Integration
         float steer, walk, yaw, pitch = 4, lastInput = -100, nextShot, nextPacket, spawnIn, repairIn, nextSnapshot;
         bool fire;
         int nextThreat, nextEncounter, ambientSequence;
-        float nextAmbient, ambientRetry;
+        float nextAmbient, ambientRetry, nextLaneChange, laneChangeRetry;
+        int laneChangeSequence;
         long encounterCircuit;
         System.Random random;
         RoundState simulation;
@@ -90,7 +91,8 @@ namespace Getaway.Integration
             int round = simulation.Round + 1;
             simulation = new RoundState { Phase = RoundPhase.Countdown, Hull = GetawayRules.MaxHull, Countdown = 3, Round = round, RouteSeed = round * 7919, Pitch = 4, Balance = 100, Ammo = GetawayRules.Magazine, Reserve = 72 };
             random = new System.Random(round * 7919);
-            policeCooldownUntil = nextAdmission = 0; nextAmbient = 1; ambientRetry = 0; ambientSequence = 0;
+            policeCooldownUntil = GetPoliceSpawnCooldownSeconds(); nextAdmission = 0; nextAmbient = 1; ambientRetry = 0; ambientSequence = 0;
+            nextLaneChange = GetLaneChangeTrafficIntervalSeconds(); laneChangeRetry = 0; laneChangeSequence = 0;
             spawnIn = 1.5f; repairIn = 18; nextThreat = 0; nextEncounter = 0; encounterCircuit = 0;
             foreach (var m in Members) { m.fire = false; m.steer = m.walk = m.yaw = 0; m.pitch = 4; m.lastInput = -100; m.nextShot = 0; }
             for (int i = 0; i < Threats.Count; i++) Threats[i] = default;
@@ -134,7 +136,7 @@ namespace Getaway.Integration
         void Damage()
         {
             if (simulation.Invulnerability > 0 || simulation.ShieldTime > 0) return;
-            simulation.Hull--; simulation.Invulnerability = 1.5f; simulation.Speed *= .8f;
+            simulation.Hull--; simulation.Invulnerability = 0.45f; simulation.Speed *= .8f;
             if (simulation.Hull <= 0) Defeat(DefeatReason.TruckDestroyed);
         }
         void FixedUpdate()
@@ -163,17 +165,19 @@ namespace Getaway.Integration
             if (driver == null || shooter == null) { BackToLobby(); return; }
             bool driverFresh = Time.unscaledTime - driver.lastInput < .35f;
             bool shooterFresh = Time.unscaledTime - shooter.lastInput < .35f;
+            var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
             simulation.Elapsed += dt;
-            simulation.Speed = Mathf.MoveTowards(simulation.Speed, Mathf.Min(42, 22 + simulation.Elapsed * .065f), dt * 5);
+            float truckSpeedRampRate = tuning != null ? Mathf.Max(0, tuning.TruckSpeedRampRate) : .065f;
+            simulation.Speed = Mathf.MoveTowards(simulation.Speed, Mathf.Min(42, 22 + simulation.Elapsed * truckSpeedRampRate), dt * 5);
             double previousDistance = simulation.Distance;
             var route = GetawayRules.Route;
             float previousTruckX = simulation.TruckX;
             simulation.Steering = driverFresh ? driver.steer : 0;
             float previousLateral = simulation.LateralSpeed;
-            var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
             float driverAuthority = tuning != null ? Mathf.Max(.01f, tuning.DriverLateralAuthority) : 8f;
             float shooterAuthority = tuning != null ? Mathf.Max(.01f, tuning.ShooterBalanceAuthority) : 2.2f;
             float fireInterval = GetawayRules.FireInterval * (tuning != null ? Mathf.Max(.1f, tuning.FireIntervalMultiplier) : 1f);
+            float policePursuitGain = tuning != null ? Mathf.Max(0, tuning.PolicePursuitGainPerSecond) : 6f;
             simulation.LateralSpeed = Mathf.MoveTowards(simulation.LateralSpeed, simulation.Steering * driverAuthority, dt * 22);
             float roadShift = route != null ? RouteGeometry.CurveDrift(route, simulation.Distance, simulation.Speed) * dt : GetawayRules.RoadOffset(simulation.Distance, simulation.Speed * dt);
             simulation.TruckX += simulation.LateralSpeed * dt - roadShift;
@@ -181,8 +185,9 @@ namespace Getaway.Integration
             if (Mathf.Abs(simulation.TruckX) > lateralLimit)
             {
                 simulation.TruckX = Mathf.Clamp(simulation.TruckX, -lateralLimit, lateralLimit);
-                Damage(); simulation.Pursuit += dt * 12;
-                if (simulation.Phase == RoundPhase.Wrecked) return;
+                simulation.LateralSpeed = 0;
+                simulation.Speed = Mathf.Max(16f, simulation.Speed - dt * 8f);
+                simulation.Pursuit = Mathf.Min(100f, simulation.Pursuit + dt * 4f);
             }
             float jolt = simulation.LateralSpeed - previousLateral;
             float curvePush = route != null ? -Mathf.Clamp(route.Sample(simulation.Distance).Curvature * simulation.Speed * simulation.Speed, -14, 14) * .075f : 0;
@@ -202,10 +207,22 @@ namespace Getaway.Integration
             simulation.Yaw = shooter.yaw; simulation.Pitch = shooter.pitch;
             simulation.Distance += simulation.Speed * dt;
 
+            if (route != null && DowntownSetDressing.CheckRoadObstacleHit(route, simulation.RouteSeed, previousDistance, simulation.Distance, previousTruckX, simulation.TruckX, out long hitTile, out int hitChild, out bool hitBarricade))
+            {
+                if (IntegratedWorld.Instance != null)
+                    IntegratedWorld.Instance.FlingStaticObstacle(hitTile, hitChild, hitBarricade, simulation.Speed);
+                if (simulation.ShieldTime <= 0)
+                {
+                    Damage();
+                    simulation.Pursuit = Mathf.Min(100f, simulation.Pursuit + 12f);
+                }
+                if (simulation.Phase == RoundPhase.Wrecked) return;
+            }
+
             simulation.Invulnerability = Mathf.Max(0, simulation.Invulnerability - dt);
             simulation.ShieldTime = Mathf.Max(0, simulation.ShieldTime - dt);
             spawnIn -= dt; repairIn -= dt;
-            if (route != null) { SpawnScheduled(route); SpawnAmbient(route); }
+            if (route != null) { SpawnScheduled(route); SpawnAmbient(route); SpawnPoliceIfReady(route); SpawnLaneChangeTraffic(route); }
             else
             {
                 if (spawnIn <= 0) { Spawn(false); spawnIn = Mathf.Max(.95f, 2.4f - simulation.Elapsed * .006f); }
@@ -220,7 +237,7 @@ namespace Getaway.Integration
                 {
                     var message = EncounterMotion.PoliceStep(route, ref t, simulation.Distance, simulation.TruckX, simulation.Speed, dt);
                     if (message != PursuitEvent.None) AnnouncePolice(message);
-                    if (!t.Active) policeCooldownUntil = simulation.Elapsed + 12;
+                    if (!t.Active) policeCooldownUntil = simulation.Elapsed + GetPoliceSpawnCooldownSeconds();
                     Threats[i] = t; continue; // Rear separation is enforced; never ram or use forward cleanup.
                 }
                 if (route != null) {
@@ -236,7 +253,14 @@ namespace Getaway.Integration
                 {
                     t.Active = false;
                     if (t.Kind == ThreatKind.Repair)
-                    { simulation.Hull = Mathf.Min(GetawayRules.MaxHull, simulation.Hull + 1); simulation.Reserve = Mathf.Min(120, simulation.Reserve + 24); simulation.Score += 25; PickupClientRpc(true); }
+                    {
+                        simulation.Hull = Mathf.Min(GetawayRules.MaxHull, simulation.Hull + 1);
+                        simulation.Ammo = GetawayRules.Magazine;
+                        simulation.Reserve = Mathf.Min(120, simulation.Reserve + 24);
+                        simulation.ReloadTime = 0;
+                        simulation.Score += 25;
+                        PickupClientRpc(true);
+                    }
                     else if (t.Kind == ThreatKind.ShieldPack)
                     {
                         float duration = IntegratedInput.Instance != null && IntegratedInput.Instance.Tuning != null
@@ -244,7 +268,12 @@ namespace Getaway.Integration
                         simulation.ShieldTime = Mathf.Max(simulation.ShieldTime, Mathf.Max(0, duration));
                         simulation.Score += 25; PickupClientRpc(false);
                     }
-                    else if (simulation.ShieldTime <= 0) { Damage(); simulation.Pursuit += 12; }
+                    else
+                    {
+                        if (IntegratedWorld.Instance != null)
+                            IntegratedWorld.Instance.FlingThreatSlot(i, t.Kind, simulation.Speed);
+                        if (simulation.ShieldTime <= 0) { Damage(); simulation.Pursuit += 12; }
+                    }
                 }
                 if (t.Z < -25) { t.Active = false; if (!GetawayRules.IsPickup(t.Kind)) simulation.Score += 5; }
                 Threats[i] = t;
@@ -252,9 +281,9 @@ namespace Getaway.Integration
             }
             bool policeClose = false;
             foreach (var t in Threats)
-                if (t.Active && t.Kind == ThreatKind.Police && t.Phase == ThreatPhase.Pursuing && t.Z >= -45 && t.Z <= -22
-                    && (route == null || !route.NearBendBoundary(simulation.Distance))) policeClose = true;
-            simulation.Pursuit = Mathf.Clamp(simulation.Pursuit + dt * (policeClose ? 4 : -3), 0, 100);
+                if (t.Active && t.Kind == ThreatKind.Police && t.Phase == ThreatPhase.Pursuing
+                    && t.Z >= -45 && t.Z <= -22) policeClose = true;
+            simulation.Pursuit = Mathf.Clamp(simulation.Pursuit + dt * (policeClose ? policePursuitGain : -3f), 0, 100);
             if (simulation.Phase == RoundPhase.Playing && simulation.Pursuit >= 100) Defeat(DefeatReason.Captured);
             if (simulation.Phase == RoundPhase.Playing && shooterFresh && shooter.fire && Time.unscaledTime >= shooter.nextShot)
             { shooter.nextShot = Time.unscaledTime + fireInterval; Shoot(); }
@@ -263,6 +292,10 @@ namespace Getaway.Integration
         {
             if (route.Encounters.Length == 0 || simulation.Elapsed < nextAdmission) return;
             nextAdmission = simulation.Elapsed + .5f;
+            // Police and lane changes use their own repeatable cooldowns instead of fixed route markers.
+            if (route.Encounters[nextEncounter].Kind == EncounterKind.Police
+                || route.Encounters[nextEncounter].Kind == EncounterKind.LaneChange)
+            { AdvanceEncounter(route); return; }
             int active = 0;
             for (int i=0;i<Threats.Count;i++) if(Threats[i].Active) admission[active++]=Threats[i];
             var result = EncounterDirector.Schedule(route, simulation, encounterCircuit, nextEncounter, admission, active,
@@ -275,16 +308,81 @@ namespace Getaway.Integration
                         if(t.Kind==ThreatKind.Police)AnnouncePolice(PursuitEvent.Approaching);break; }
             AdvanceEncounter(route);
         }
+        void SpawnPoliceIfReady(RouteDefinition route)
+        {
+            if (simulation.Elapsed < policeCooldownUntil) return;
+            int active = 0, trafficAhead = 0;
+            for (int i = 0; i < Threats.Count; i++)
+            {
+                var threat = Threats[i];
+                if (!threat.Active) continue;
+                active++;
+                if (threat.Kind == ThreatKind.Police) return;
+                if (threat.Kind == ThreatKind.Traffic && threat.RouteDistance > simulation.Distance) trafficAhead++;
+            }
+            long circuit = (long)System.Math.Floor(simulation.Distance / route.Length);
+            if (active >= EncounterMotion.Budget(circuit) || trafficAhead > 1) return;
+            for (int i = 0; i < Threats.Count; i++)
+            {
+                if (Threats[i].Active) continue;
+                float lane = EncounterDirector.Lane(simulation.RouteSeed, circuit, nextThreat + 7919) * 5.2f;
+                Threats[i] = new RoadThreat
+                {
+                    Active = true, Id = ++nextThreat, Kind = ThreatKind.Police, Health = 6,
+                    Speed = simulation.Speed, Phase = ThreatPhase.Approach,
+                    RouteDistance = simulation.Distance - 40, LaneOffset = lane,
+                    StartLane = lane, TargetLane = lane
+                };
+                AnnouncePolice(PursuitEvent.Approaching);
+                break;
+            }
+        }
+        float GetPoliceSpawnCooldownSeconds()
+        {
+            var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
+            return tuning != null ? Mathf.Max(.5f, tuning.PoliceSpawnCooldownSeconds) : 30f;
+        }
+        float GetLaneChangeTrafficIntervalSeconds()
+        {
+            var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
+            return tuning != null ? Mathf.Max(.5f, tuning.LaneChangeTrafficIntervalSeconds) : 18f;
+        }
+        void SpawnLaneChangeTraffic(RouteDefinition route)
+        {
+            float interval = GetLaneChangeTrafficIntervalSeconds();
+            var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
+            float speedRampRate = tuning != null ? Mathf.Max(0, tuning.TruckSpeedRampRate) : .065f;
+            if (simulation.Elapsed < nextLaneChange || simulation.Elapsed < laneChangeRetry) return;
+            laneChangeRetry = simulation.Elapsed + Mathf.Min(1f, interval);
+            int active = 0;
+            for (int i = 0; i < Threats.Count; i++)
+                if (Threats[i].Active) admission[active++] = Threats[i];
+            long circuit = (long)System.Math.Floor(simulation.Distance / route.Length);
+            if (!EncounterDirector.TryLaneChange(route, simulation, circuit, laneChangeSequence,
+                admission, active, reachable, reachableNext, speedRampRate, out var traffic)) return;
+            for (int i = 0; i < Threats.Count; i++)
+            {
+                if (Threats[i].Active) continue;
+                traffic.Id = ++nextThreat;
+                Threats[i] = traffic;
+                laneChangeSequence++;
+                nextLaneChange = simulation.Elapsed + interval;
+                break;
+            }
+        }
         void SpawnAmbient(RouteDefinition route)
         {
-            if(simulation.Elapsed<nextAmbient || simulation.Elapsed<ambientRetry)return;
-            ambientRetry=simulation.Elapsed+1;
+            var tuning = IntegratedInput.Instance != null ? IntegratedInput.Instance.Tuning : null;
+            float trafficInterval = tuning != null ? Mathf.Max(.5f, tuning.AmbientTrafficSpawnIntervalSeconds) : 6f;
+            if (simulation.Elapsed < nextAmbient || simulation.Elapsed < ambientRetry) return;
+            // When traffic cannot safely spawn, retry at the configured cadence as well.
+            ambientRetry = simulation.Elapsed + Mathf.Min(1f, trafficInterval);
             int active=0;for(int i=0;i<Threats.Count;i++)if(Threats[i].Active)admission[active++]=Threats[i];
             long circuit=(long)System.Math.Floor(simulation.Distance/route.Length);
             if(!EncounterDirector.Ambient(route,simulation,circuit,ambientSequence,nextEncounter,admission,active,
                 reachable,reachableNext,out var traffic))return;
             for(int i=0;i<Threats.Count;i++)if(!Threats[i].Active)
-            {traffic.Id=++nextThreat;Threats[i]=traffic;ambientSequence++;nextAmbient=simulation.Elapsed+6;break;}
+            {traffic.Id=++nextThreat;Threats[i]=traffic;ambientSequence++;nextAmbient=simulation.Elapsed+trafficInterval;break;}
         }
         void AnnouncePolice(PursuitEvent message)
         { simulation.PoliceEvent = message; simulation.PoliceEventUntil = simulation.Elapsed + (message == PursuitEvent.Approaching ? 6 : 3); }
@@ -306,7 +404,7 @@ namespace Getaway.Integration
                 if (Threats[i].Active && Mathf.Abs(Threats[i].Z - z) < 22) return;
             Threats[slot] = new RoadThreat { Active = true, Id = ++nextThreat, Kind = kind, X = x, Z = z, LaneOffset = x, RouteDistance = simulation.Distance + z,
                 Health = kind == ThreatKind.Police ? 3 : kind == ThreatKind.Traffic ? 2 : 1,
-                Speed = kind == ThreatKind.Barricade || repair ? 0 : kind == ThreatKind.Police ? 4 : 10 };
+                Speed = kind == ThreatKind.Barricade || repair ? 0 : kind == ThreatKind.Police ? simulation.Speed : 10 };
         }
         void Shoot()
         {
@@ -331,7 +429,20 @@ namespace Getaway.Integration
             if (hit >= 0)
             {
                 var t = Threats[hit]; t.Health--; simulation.Hits++;
-                if (t.Health <= 0) { t.Active = false; if (t.Kind == ThreatKind.Police) { simulation.PoliceDefeated++; simulation.Pursuit = Mathf.Max(0, simulation.Pursuit - 20); policeCooldownUntil = simulation.Elapsed + 12; AnnouncePolice(PursuitEvent.Defeated); } simulation.Score += t.Kind == ThreatKind.Police ? 75 : 30; }
+                if (t.Health <= 0)
+                {
+                    t.Active = false;
+                    if (t.Kind == ThreatKind.Police)
+                    {
+                        simulation.PoliceDefeated++;
+                        float pursuitReduction = IntegratedInput.Instance != null && IntegratedInput.Instance.Tuning != null
+                            ? Mathf.Max(0, IntegratedInput.Instance.Tuning.PoliceDefeatPursuitReduction) : 20f;
+                        simulation.Pursuit = Mathf.Max(0, simulation.Pursuit - pursuitReduction);
+                        policeCooldownUntil = simulation.Elapsed + GetPoliceSpawnCooldownSeconds();
+                        AnnouncePolice(PursuitEvent.Defeated);
+                    }
+                    simulation.Score += t.Kind == ThreatKind.Police ? 75 : 30;
+                }
                 Threats[hit] = t;
             }
             ShotClientRpc(origin, origin + direction * nearest, hit >= 0, simulation.Distance);

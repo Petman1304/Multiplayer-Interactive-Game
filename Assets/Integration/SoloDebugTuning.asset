@@ -18,7 +18,13 @@ MonoBehaviour:
   FireIntervalMultiplier: 2
   DriverLateralAuthority: 8
   ShooterBalanceAuthority: 2.2
+  TruckSpeedRampRate: 0.165
   ShieldDurationSeconds: 8
+  PolicePursuitGainPerSecond: 6
+  PoliceDefeatPursuitReduction: 40
+  PoliceSpawnCooldownSeconds: 10
+  AmbientTrafficSpawnIntervalSeconds: 6
+  LaneChangeTrafficIntervalSeconds: 9
   DriverAutopilotEnabled: 1
   DriverCurveCompensation: 1
   DriverCenteringGain: 1.2

@@ -1,6 +1,7 @@
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.SceneManagement;
 using Unity.Netcode;
 using Button = UnityEngine.UI.Button;
 using Image = UnityEngine.UI.Image;
@@ -18,10 +19,16 @@ namespace Getaway.Integration
         IntegratedInput input;
         GameObject main, join, room, levels, settings, hud;
         TMP_InputField nameField, addressField, portField;
-        TMP_Text status, heading, roomInstructions, resultSummary, settingsStatus, modeLabel, volumeLabel, sensitivityLabel, rangeLabel;
+        TMP_Text status, heading, headingShadow, roomInstructions, resultSummary, settingsStatus, modeLabel, volumeLabel, sensitivityLabel, rangeLabel;
+        GameObject resultCard;
+        GameObject leaderboardPanel;
+        GameObject leaderboardResetConfirmation;
+        TMP_Text leaderboardRows;
+        bool leaderboardOpen;
         TMP_Text hudStats, hudRole, hudHint, navigator, countdown, deviceWarning;
         readonly Image[] shieldEdgeAccents = new Image[4];
-        Image shieldRingBackground, shieldRingProgress, shieldRingCore;
+        Image shieldRingBackground, shieldRingCore;
+        readonly TMP_Text[] shieldRingSegments = new TMP_Text[20];
         TMP_Text shieldTimerText, shieldRingLabel;
         GameObject shieldOverlay;
                 GameObject turnBox;       // <-- Wadah kotak panah
@@ -49,6 +56,7 @@ namespace Getaway.Integration
         float damageFlashUntil;
 
         TMP_Text balanceStatusText, balanceHintText;
+        Image balanceDiamond;
 
         GameObject navInstructionBox;
         TMP_Text navStatusBadge, navDirectionText, navDistanceText, navEstTimeText, navCommHintText;
@@ -113,12 +121,39 @@ namespace Getaway.Integration
             Title(main.transform, "BLIND GETAWAY", "TWO PLAYERS / ENDLESS SURVIVAL");
             Title(join.transform, "JOIN YOUR CREW", "SAME LAN / UDP 7777");
             heading = Title(room.transform, "CREW LOBBY", "CHOOSE A ROLE, THEN READY UP");
+            headingShadow = Find<TMP_Text>(room, "CREW LOBBY Shadow");
             roomInstructions = Find<TMP_Text>(room, "CHOOSE A ROLE, THEN READY UP");
-            resultSummary = Text(room.transform, "Round results", 24); Place(resultSummary.rectTransform, new Vector2(0, 65), new Vector2(1000, 135)); resultSummary.gameObject.SetActive(false);
+
+            // Kartu Latar Gelap Kontras Tinggi untuk Result Summary (saat Getaway Ended)
+            resultCard = new GameObject("ResultSummaryCard", typeof(RectTransform), typeof(Image));
+            resultCard.transform.SetParent(room.transform, false);
+            Place((RectTransform)resultCard.transform, new Vector2(0, 58), new Vector2(680, 145));
+            var rcImg = resultCard.GetComponent<Image>();
+            rcImg.color = new Color32(15, 23, 42, 235); // Slate-900 pekat (#0F172A) agar teks putih & kuning sangat kontras
+            rcImg.raycastTarget = false;
+            var rcBorder = new GameObject("Border", typeof(RectTransform), typeof(GetawayButtonGraphic));
+            rcBorder.transform.SetParent(resultCard.transform, false);
+            Stretch((RectTransform)rcBorder.transform);
+            var rcGraphic = rcBorder.GetComponent<GetawayButtonGraphic>();
+            rcGraphic.Top = rcGraphic.Bottom = Color.clear;
+            rcGraphic.Outline = new Color32(245, 158, 11, 220); // Bingkai Kuning/Amber (#F59E0B)
+            rcGraphic.raycastTarget = false;
+
+            resultSummary = Text(resultCard.transform, "Round results", 22);
+            Stretch(resultSummary.rectTransform);
+            resultSummary.rectTransform.offsetMin = new Vector2(20, 12);
+            resultSummary.rectTransform.offsetMax = new Vector2(-20, -12);
+            resultSummary.fontStyle = FontStyles.Bold;
+            resultSummary.lineSpacing = 10f;
+            resultSummary.color = Color.white;
+            resultCard.SetActive(false);
+
             mainHost = Existing(main, "host", "HOST CREW", new Vector2(0, 10), () => { ReadFields(); game.Connect(true); });
             mainClient = Existing(main, "client", "JOIN CREW", new Vector2(0, -70), () => joining = true);
             solo = Action(main.transform, "SOLO DEBUG", new Vector2(0, -150), () => { ReadFields(); game.StartSoloDebug(); });
-            Action(main.transform, "SETTINGS", new Vector2(0, -230), () => game.OpenSettings());
+            Action(main.transform, "SETTINGS", new Vector2(-230, -235), () => game.OpenSettings(), 210);
+            Action(main.transform, "LEADERBOARD", new Vector2(0, -235), () => { ReadFields(); RefreshLeaderboard(); leaderboardOpen = true; }, 210);
+            Action(main.transform, "TUTORIAL", new Vector2(230, -235), () => { ReadFields(); if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening) game.Leave(false); SceneManager.LoadScene("TutorialGetaway"); }, 210);
             connect = Existing(join, "connect", "CONNECT", new Vector2(0, -35), () => { ReadFields(); game.Connect(false); });
             Action(join.transform, "BACK / CANCEL", new Vector2(0, -115), () => { if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening) game.Leave(); joining = false; });
             Action(join.transform, "SETTINGS", new Vector2(0, -195), () => game.OpenSettings());
@@ -167,7 +202,8 @@ namespace Getaway.Integration
             if (backGraphic != null) { backGraphic.Outline = new Color(1f, 0.4f, 0.4f); backGraphic.SetVerticesDirty(); }
             var overlay = Canvas("Integration overlay", 100);
             status = Text(overlay.transform, "Session status", 19);
-            Place(status.rectTransform, new Vector2(0, -315), new Vector2(1000, 60));
+            Place(status.rectTransform, new Vector2(0, 145), new Vector2(1000, 28));
+            status.alignment = TextAlignmentOptions.Center;
             settings = Screen(overlay.transform, "Settings", null);
             var setImg = settings.GetComponent<Image>();
             if (setImg != null)
@@ -176,9 +212,109 @@ namespace Getaway.Integration
                 setImg.raycastTarget = true; // Tangkap klik agar tidak tembus ke game
             }
             BuildSettings();
+            BuildLeaderboard(overlay.transform);
             hud = new GameObject("Survival HUD", typeof(RectTransform)); hud.transform.SetParent(overlay.transform, false); Stretch((RectTransform)hud.transform);
             BuildHUD();
             settings.SetActive(false); hud.SetActive(false);
+        }
+        void BuildLeaderboard(Transform parent)
+        {
+            leaderboardPanel = Screen(parent, "Leaderboard", null);
+            leaderboardPanel.GetComponent<Image>().color = new Color32(5, 8, 16, 245);
+
+            var card = new GameObject("LeaderboardCard", typeof(RectTransform), typeof(Image));
+            card.transform.SetParent(leaderboardPanel.transform, false);
+            Place((RectTransform)card.transform, Vector2.zero, new Vector2(840, 570));
+            card.GetComponent<Image>().color = new Color32(15, 23, 42, 250);
+
+            var border = new GameObject("LeaderboardBorder", typeof(RectTransform), typeof(GetawayButtonGraphic));
+            border.transform.SetParent(card.transform, false);
+            Stretch((RectTransform)border.transform);
+            var borderGraphic = border.GetComponent<GetawayButtonGraphic>();
+            borderGraphic.Top = borderGraphic.Bottom = Color.clear;
+            borderGraphic.Outline = new Color32(245, 158, 11, 210);
+            borderGraphic.raycastTarget = false;
+
+            var title = Text(card.transform, "LOCAL CREW LEADERBOARD", 28);
+            Place(title.rectTransform, new Vector2(0, 238), new Vector2(760, 42));
+            title.fontStyle = FontStyles.Bold;
+            title.characterSpacing = 1.5f;
+            title.color = new Color32(248, 250, 252, 255);
+            title.alignment = TextAlignmentOptions.Center;
+
+            var subtitle = Text(card.transform, "TOP 10 CREWS ON THIS DEVICE  /  SOLO DEBUG + LAN", 13);
+            Place(subtitle.rectTransform, new Vector2(0, 205), new Vector2(760, 24));
+            subtitle.color = TextMuted;
+            subtitle.alignment = TextAlignmentOptions.Center;
+
+            leaderboardRows = Text(card.transform, "", 20);
+            var rowsRect = leaderboardRows.rectTransform;
+            rowsRect.anchorMin = rowsRect.anchorMax = rowsRect.pivot = new Vector2(0, 1);
+            rowsRect.anchoredPosition = new Vector2(52, -125);
+            rowsRect.sizeDelta = new Vector2(736, 330);
+            leaderboardRows.alignment = TextAlignmentOptions.TopLeft;
+            leaderboardRows.fontStyle = FontStyles.Bold;
+            leaderboardRows.lineSpacing = 18f;
+            leaderboardRows.color = TextPrimary;
+
+            Action(card.transform, "RESET SCORES", new Vector2(-170, -238), () => leaderboardResetConfirmation.SetActive(true), 220);
+            Action(card.transform, "BACK TO MENU", new Vector2(170, -238), () => leaderboardOpen = false, 220);
+
+            leaderboardResetConfirmation = new GameObject("LeaderboardResetConfirmation", typeof(RectTransform), typeof(Image));
+            leaderboardResetConfirmation.transform.SetParent(leaderboardPanel.transform, false);
+            Stretch((RectTransform)leaderboardResetConfirmation.transform);
+            var confirmationImage = leaderboardResetConfirmation.GetComponent<Image>();
+            confirmationImage.color = new Color32(5, 8, 16, 225);
+            confirmationImage.raycastTarget = true;
+
+            var confirmationCard = new GameObject("ConfirmationCard", typeof(RectTransform), typeof(Image));
+            confirmationCard.transform.SetParent(leaderboardResetConfirmation.transform, false);
+            Place((RectTransform)confirmationCard.transform, Vector2.zero, new Vector2(600, 260));
+            confirmationCard.GetComponent<Image>().color = new Color32(15, 23, 42, 255);
+
+            var confirmationTitle = Text(confirmationCard.transform, "RESET LEADERBOARD?", 25);
+            Place(confirmationTitle.rectTransform, new Vector2(0, 62), new Vector2(540, 40));
+            confirmationTitle.fontStyle = FontStyles.Bold;
+            confirmationTitle.color = TextPrimary;
+            confirmationTitle.alignment = TextAlignmentOptions.Center;
+
+            var confirmationMessage = Text(confirmationCard.transform, "All entries in this leaderboard on this device will be erased.", 15);
+            Place(confirmationMessage.rectTransform, new Vector2(0, 18), new Vector2(540, 32));
+            confirmationMessage.color = TextMuted;
+            confirmationMessage.alignment = TextAlignmentOptions.Center;
+
+            Action(confirmationCard.transform, "CANCEL", new Vector2(-130, -65),
+                () => leaderboardResetConfirmation.SetActive(false), 210);
+            Action(confirmationCard.transform, "CONFIRM RESET", new Vector2(130, -65), () =>
+            {
+                GetawayLeaderboard.Reset();
+                RefreshLeaderboard();
+                leaderboardResetConfirmation.SetActive(false);
+            }, 210);
+            leaderboardResetConfirmation.SetActive(false);
+            RefreshLeaderboard();
+            leaderboardPanel.SetActive(false);
+        }
+        void RefreshLeaderboard()
+        {
+            if (leaderboardRows == null) return;
+            var entries = GetawayLeaderboard.LoadTopScores();
+            if (entries.Count == 0)
+            {
+                leaderboardRows.text = "<color=#94A3B8>No scores yet.</color>\nComplete a run to enter the leaderboard.";
+                return;
+            }
+
+            string rows = "";
+            for (int i = 0; i < entries.Count; i++)
+            {
+                string name = string.IsNullOrWhiteSpace(entries[i].TeamName) ? "Crew" : entries[i].TeamName;
+                name = name.Replace("<", "").Replace(">", "");
+                if (name.Length > 22) name = name.Substring(0, 22);
+                Color32 rankColor = i == 0 ? new Color32(245, 158, 11, 255) : new Color32(148, 163, 184, 255);
+                rows += $"<color=#{ColorUtility.ToHtmlStringRGB(rankColor)}>{i + 1:00}</color>    <color=#F8FAFC>{name}</color>    <color=#F59E0B>{entries[i].Points:N0} PTS</color>\n";
+            }
+            leaderboardRows.text = rows;
         }
         void FullScreen(GameObject screen, Sprite sharedBackground = null)
         {
@@ -194,12 +330,12 @@ namespace Getaway.Integration
                 Stretch(background.rectTransform); background.preserveAspect = false; background.raycastTarget = false; background.transform.SetAsFirstSibling();
             }
 
-            // Di dalam FullScreen(GameObject screen), tepat setelah mengatur background:
+            // Dimmer gelap (alpha 165) supaya teks putih & kuning/emas kontras tajam di atas langit cerah:
             var dimmer = new GameObject("Dimmer", typeof(RectTransform), typeof(Image));
             dimmer.transform.SetParent(screen.transform, false);
             Stretch((RectTransform)dimmer.transform);
             var dimImg = dimmer.GetComponent<Image>();
-            dimImg.color = new Color32(0, 0, 0, 115); // Hitam dengan alpha 115 (antara 100-130)
+            dimImg.color = new Color32(8, 13, 26, 165);
             dimImg.raycastTarget = false;
             dimmer.transform.SetSiblingIndex(1); // Tepat di atas Background, di bawah teks & tombol
         }
@@ -375,23 +511,22 @@ namespace Getaway.Integration
             truckHealthStatusText.fontStyle = FontStyles.Bold;
             truckHealthStatusText.characterSpacing = 1f;
 
-            // Health Bar Background & Fill
-            var healthBg = new GameObject("HealthBarBg", typeof(RectTransform), typeof(Image));
-            healthBg.transform.SetParent(panel.transform, false);
-            var hbgRect = (RectTransform)healthBg.transform;
-            hbgRect.anchorMin = hbgRect.anchorMax = hbgRect.pivot = new Vector2(0, 1);
-            hbgRect.anchoredPosition = new Vector2(20, -32);
-            hbgRect.sizeDelta = new Vector2(245, 12);
-            healthBg.GetComponent<Image>().color = hudTrackColor;
-
-            var healthFillGO = new GameObject("HealthFill", typeof(RectTransform), typeof(Image));
-            healthFillGO.transform.SetParent(healthBg.transform, false);
-            var hfRect = (RectTransform)healthFillGO.transform;
-            hfRect.anchorMin = new Vector2(0, 0); hfRect.anchorMax = new Vector2(0, 1); hfRect.pivot = new Vector2(0, 0.5f);
-            hfRect.anchoredPosition = Vector2.zero;
-            hfRect.sizeDelta = new Vector2(245, 0);
-            truckHealthFill = healthFillGO.GetComponent<Image>();
-            truckHealthFill.color = new Color32(56, 217, 133, 255);
+            // Health Blocks (5 kotak-kotak terpisah sesuai GetawayRules.MaxHull)
+            hullBlocks = new Image[GetawayRules.MaxHull];
+            float blockWidth = 44f, blockGap = 6f;
+            for (int i = 0; i < GetawayRules.MaxHull; i++)
+            {
+                var blockGO = new GameObject("HullBlock_" + i, typeof(RectTransform), typeof(Image));
+                blockGO.transform.SetParent(panel.transform, false);
+                var bRect = (RectTransform)blockGO.transform;
+                bRect.anchorMin = bRect.anchorMax = bRect.pivot = new Vector2(0, 1);
+                bRect.anchoredPosition = new Vector2(20 + i * (blockWidth + blockGap), -31);
+                bRect.sizeDelta = new Vector2(blockWidth, 14);
+                var bImg = blockGO.GetComponent<Image>();
+                bImg.color = new Color32(56, 217, 133, 255);
+                bImg.raycastTarget = false;
+                hullBlocks[i] = bImg;
+            }
 
             // --- 2. STATS INSTRUMEN (DISTANCE, SCORE, SPEED) ---
             hudStats = Text(panel.transform, "Distance and score", 22);
@@ -501,116 +636,57 @@ namespace Getaway.Integration
             navCommHintText.alignment = TextAlignmentOptions.Center;
             navCommHintText.color = slateLabel;
 
-            // --- 4. PANEL CREW BALANCE (PROMINENT SHOOTER HUD) ---
-            balanceContainer = new GameObject("BalancePanel", typeof(RectTransform), typeof(Image));
-            balanceContainer.transform.SetParent(hud.transform, false);
-            var bcRect = (RectTransform)balanceContainer.transform;
-            bcRect.anchorMin = bcRect.anchorMax = bcRect.pivot = new Vector2(0, 1);
-            bcRect.anchoredPosition = new Vector2(365, -112);
-            bcRect.sizeDelta = new Vector2(270, 140);
-            balanceContainer.GetComponent<Image>().color = hudPanelColor;
-            balanceContainer.GetComponent<Image>().raycastTarget = false;
-
-            var balTitle = Text(balanceContainer.transform, "CREW BALANCE", 12);
-            var btRect = balTitle.rectTransform;
-            btRect.anchorMin = btRect.anchorMax = btRect.pivot = new Vector2(0, 1);
-            btRect.anchoredPosition = new Vector2(12, -8);
-            btRect.sizeDelta = new Vector2(140, 20);
-            balTitle.alignment = TextAlignmentOptions.Left;
-            balTitle.fontStyle = FontStyles.Bold;
-            balTitle.characterSpacing = 1.2f;
-            balTitle.color = amberAccent;
-
-            balanceStatusText = Text(balanceContainer.transform, "[ STABLE ]", 13);
-            var bstRect = balanceStatusText.rectTransform;
-            bstRect.anchorMin = bstRect.anchorMax = bstRect.pivot = new Vector2(1, 1);
-            bstRect.anchoredPosition = new Vector2(-12, -8);
-            bstRect.sizeDelta = new Vector2(110, 20);
-            balanceStatusText.alignment = TextAlignmentOptions.Right;
-            balanceStatusText.fontStyle = FontStyles.Bold;
-
-            balancePercentText = Text(balanceContainer.transform, "100%", 28);
-            Place(balancePercentText.rectTransform, new Vector2(0, 12), new Vector2(240, 36));
-            balancePercentText.fontStyle = FontStyles.Bold;
-            balancePercentText.alignment = TextAlignmentOptions.Center;
-            balancePercentText.color = crispWhite;
-
-            var bBg = new GameObject("Bg", typeof(RectTransform), typeof(Image));
-            bBg.transform.SetParent(balanceContainer.transform, false);
-            var bbgRect = (RectTransform)bBg.transform;
-            bbgRect.anchorMin = bbgRect.anchorMax = bbgRect.pivot = new Vector2(0.5f, 0);
-            bbgRect.anchoredPosition = new Vector2(0, 42);
-            bbgRect.sizeDelta = new Vector2(230, 14);
-            bBg.GetComponent<Image>().color = hudTrackColor;
-
-            var bFill = new GameObject("Fill", typeof(RectTransform), typeof(Image));
-            bFill.transform.SetParent(bBg.transform, false);
-            var bfRect = (RectTransform)bFill.transform;
-            bfRect.anchorMin = new Vector2(0, 0); bfRect.anchorMax = new Vector2(0, 1); bfRect.pivot = new Vector2(0, 0.5f);
-            bfRect.anchoredPosition = Vector2.zero;
-            bfRect.sizeDelta = new Vector2(230, 0);
-            balanceBarFill = bFill.GetComponent<Image>();
-            balanceBarFill.color = new Color32(56, 217, 133, 255);
-
-            balanceHintText = Text(balanceContainer.transform, "Maintain your balance!", 12);
-            var bhRect = balanceHintText.rectTransform;
-            bhRect.anchorMin = bhRect.anchorMax = bhRect.pivot = new Vector2(0.5f, 0);
-            bhRect.anchoredPosition = new Vector2(0, 12);
-            bhRect.sizeDelta = new Vector2(240, 20);
-            balanceHintText.alignment = TextAlignmentOptions.Center;
-            balanceHintText.color = slateLabel;
-
-            // --- 5. PANEL AMMUNITION & RELOAD (PROMINENT SHOOTER HUD) ---
+            // --- 4. PANEL AMMUNITION & RELOAD (DI ATAS CREW BALANCE) ---
             ammoBox = new GameObject("AmmoPanel", typeof(RectTransform), typeof(Image));
             ammoBox.transform.SetParent(hud.transform, false);
             var abRect = (RectTransform)ammoBox.transform;
             abRect.anchorMin = abRect.anchorMax = abRect.pivot = new Vector2(0, 1);
-            abRect.anchoredPosition = new Vector2(25, -260);
-            abRect.sizeDelta = new Vector2(330, 105);
+            abRect.anchoredPosition = new Vector2(365, -112);
+            abRect.sizeDelta = new Vector2(270, 68);
             ammoBox.GetComponent<Image>().color = hudPanelColor;
             ammoBox.GetComponent<Image>().raycastTarget = false;
 
-            var ammoTitle = Text(ammoBox.transform, "AMMUNITION", 12);
+            var ammoTitle = Text(ammoBox.transform, "AMMUNITION", 11);
             var atRect = ammoTitle.rectTransform;
             atRect.anchorMin = atRect.anchorMax = atRect.pivot = new Vector2(0, 1);
-            atRect.anchoredPosition = new Vector2(12, -8);
-            atRect.sizeDelta = new Vector2(130, 20);
+            atRect.anchoredPosition = new Vector2(12, -6);
+            atRect.sizeDelta = new Vector2(120, 18);
             ammoTitle.alignment = TextAlignmentOptions.Left;
             ammoTitle.fontStyle = FontStyles.Bold;
             ammoTitle.characterSpacing = 1.2f;
             ammoTitle.color = amberAccent;
 
-            ammoStatusBadgeText = Text(ammoBox.transform, "READY", 13);
+            ammoStatusBadgeText = Text(ammoBox.transform, "READY", 11);
             var asbRect = ammoStatusBadgeText.rectTransform;
             asbRect.anchorMin = asbRect.anchorMax = asbRect.pivot = new Vector2(1, 1);
-            asbRect.anchoredPosition = new Vector2(-12, -8);
-            asbRect.sizeDelta = new Vector2(160, 20);
+            asbRect.anchoredPosition = new Vector2(-12, -6);
+            asbRect.sizeDelta = new Vector2(130, 18);
             ammoStatusBadgeText.alignment = TextAlignmentOptions.Right;
             ammoStatusBadgeText.fontStyle = FontStyles.Bold;
 
-            ammoMagText = Text(ammoBox.transform, "12", 30);
+            ammoMagText = Text(ammoBox.transform, "12", 24);
             var amtRect = ammoMagText.rectTransform;
             amtRect.anchorMin = amtRect.anchorMax = amtRect.pivot = new Vector2(0, 1);
-            amtRect.anchoredPosition = new Vector2(25, -42);
-            amtRect.sizeDelta = new Vector2(60, 34);
+            amtRect.anchoredPosition = new Vector2(12, -26);
+            amtRect.sizeDelta = new Vector2(42, 30);
             ammoMagText.alignment = TextAlignmentOptions.Right;
             ammoMagText.fontStyle = FontStyles.Bold;
             ammoMagText.color = crispWhite;
 
-            ammoReserveText = Text(ammoBox.transform, "/ 72  RESERVE", 16);
+            ammoReserveText = Text(ammoBox.transform, "/ 72 <size=11>RESERVE</size>", 14);
             var artRect = ammoReserveText.rectTransform;
             artRect.anchorMin = artRect.anchorMax = artRect.pivot = new Vector2(0, 1);
-            artRect.anchoredPosition = new Vector2(95, -44);
-            artRect.sizeDelta = new Vector2(140, 30);
+            artRect.anchoredPosition = new Vector2(60, -30);
+            artRect.sizeDelta = new Vector2(120, 26);
             ammoReserveText.alignment = TextAlignmentOptions.Left;
             ammoReserveText.fontStyle = FontStyles.Bold;
             ammoReserveText.color = slateLabel;
 
-            ammoHintText = Text(ammoBox.transform, "[R] RELOAD", 12);
+            ammoHintText = Text(ammoBox.transform, "[R] RELOAD", 11);
             var ahRect = ammoHintText.rectTransform;
             ahRect.anchorMin = ahRect.anchorMax = ahRect.pivot = new Vector2(1, 1);
-            ahRect.anchoredPosition = new Vector2(-12, -44);
-            ahRect.sizeDelta = new Vector2(85, 24);
+            ahRect.anchoredPosition = new Vector2(-12, -32);
+            ahRect.sizeDelta = new Vector2(85, 22);
             ammoHintText.alignment = TextAlignmentOptions.Right;
             ammoHintText.fontStyle = FontStyles.Bold;
             ammoHintText.color = amberAccent;
@@ -620,8 +696,8 @@ namespace Getaway.Integration
             ammoReloadBarContainer.transform.SetParent(ammoBox.transform, false);
             var rbcRect = (RectTransform)ammoReloadBarContainer.transform;
             rbcRect.anchorMin = rbcRect.anchorMax = rbcRect.pivot = new Vector2(0.5f, 0);
-            rbcRect.anchoredPosition = new Vector2(0, 12);
-            rbcRect.sizeDelta = new Vector2(300, 8);
+            rbcRect.anchoredPosition = new Vector2(0, 5);
+            rbcRect.sizeDelta = new Vector2(246, 5);
             ammoReloadBarContainer.GetComponent<Image>().color = hudTrackColor;
 
             var rFillGO = new GameObject("ReloadFill", typeof(RectTransform), typeof(Image));
@@ -629,10 +705,80 @@ namespace Getaway.Integration
             var rfRect = (RectTransform)rFillGO.transform;
             rfRect.anchorMin = new Vector2(0, 0); rfRect.anchorMax = new Vector2(0, 1); rfRect.pivot = new Vector2(0, 0.5f);
             rfRect.anchoredPosition = Vector2.zero;
-            rfRect.sizeDelta = new Vector2(300, 0);
+            rfRect.sizeDelta = new Vector2(246, 0);
             ammoReloadProgressFill = rFillGO.GetComponent<Image>();
             ammoReloadProgressFill.color = amberAccent;
             ammoReloadBarContainer.SetActive(false);
+
+            // --- 5. PANEL CREW BALANCE (DI BAWAH AMMUNITION, DENGAN BELAH KETUPAT) ---
+            balanceContainer = new GameObject("BalancePanel", typeof(RectTransform), typeof(Image));
+            balanceContainer.transform.SetParent(hud.transform, false);
+            var bcRect = (RectTransform)balanceContainer.transform;
+            bcRect.anchorMin = bcRect.anchorMax = bcRect.pivot = new Vector2(0, 1);
+            bcRect.anchoredPosition = new Vector2(365, -186);
+            bcRect.sizeDelta = new Vector2(270, 130);
+            balanceContainer.GetComponent<Image>().color = hudPanelColor;
+            balanceContainer.GetComponent<Image>().raycastTarget = false;
+
+            var balTitle = Text(balanceContainer.transform, "CREW BALANCE", 11);
+            var btRect = balTitle.rectTransform;
+            btRect.anchorMin = btRect.anchorMax = btRect.pivot = new Vector2(0, 1);
+            btRect.anchoredPosition = new Vector2(12, -7);
+            btRect.sizeDelta = new Vector2(140, 18);
+            balTitle.alignment = TextAlignmentOptions.Left;
+            balTitle.fontStyle = FontStyles.Bold;
+            balTitle.characterSpacing = 1.2f;
+            balTitle.color = amberAccent;
+
+            balanceStatusText = Text(balanceContainer.transform, "[ STABLE ]", 12);
+            var bstRect = balanceStatusText.rectTransform;
+            bstRect.anchorMin = bstRect.anchorMax = bstRect.pivot = new Vector2(1, 1);
+            bstRect.anchoredPosition = new Vector2(-12, -7);
+            bstRect.sizeDelta = new Vector2(115, 18);
+            balanceStatusText.alignment = TextAlignmentOptions.Right;
+            balanceStatusText.fontStyle = FontStyles.Bold;
+
+            balancePercentText = Text(balanceContainer.transform, "100%", 26);
+            Place(balancePercentText.rectTransform, new Vector2(0, 22), new Vector2(240, 34));
+            balancePercentText.fontStyle = FontStyles.Bold;
+            balancePercentText.alignment = TextAlignmentOptions.Center;
+            balancePercentText.color = crispWhite;
+
+            var bBg = new GameObject("Bg", typeof(RectTransform), typeof(Image));
+            bBg.transform.SetParent(balanceContainer.transform, false);
+            var bbgRect = (RectTransform)bBg.transform;
+            bbgRect.anchorMin = bbgRect.anchorMax = bbgRect.pivot = new Vector2(0.5f, 0);
+            bbgRect.anchoredPosition = new Vector2(0, 42);
+            bbgRect.sizeDelta = new Vector2(230, 12);
+            bBg.GetComponent<Image>().color = hudTrackColor;
+
+            var bFill = new GameObject("Fill", typeof(RectTransform), typeof(Image));
+            bFill.transform.SetParent(bBg.transform, false);
+            var bfRect = (RectTransform)bFill.transform;
+            bfRect.anchorMin = new Vector2(0, 0); bfRect.anchorMax = new Vector2(1, 1); bfRect.pivot = new Vector2(0.5f, 0.5f);
+            bfRect.offsetMin = bfRect.offsetMax = Vector2.zero;
+            balanceBarFill = bFill.GetComponent<Image>();
+            balanceBarFill.color = new Color32(56, 217, 133, 255);
+
+            // Indikator Belah Ketupat (Diamond) yang bergerak kiri-tengah-kanan mengikuti posisi keseimbangan
+            var diamondGO = new GameObject("BalanceDiamond", typeof(RectTransform), typeof(Image));
+            diamondGO.transform.SetParent(bBg.transform, false);
+            var dmRect = (RectTransform)diamondGO.transform;
+            dmRect.anchorMin = dmRect.anchorMax = dmRect.pivot = new Vector2(0.5f, 0.5f);
+            dmRect.anchoredPosition = Vector2.zero;
+            dmRect.sizeDelta = new Vector2(24, 24);
+            dmRect.localRotation = Quaternion.Euler(0, 0, 45f);
+            balanceDiamond = diamondGO.GetComponent<Image>();
+            balanceDiamond.color = new Color32(56, 217, 133, 255);
+            balanceDiamond.raycastTarget = false;
+
+            balanceHintText = Text(balanceContainer.transform, "Maintain your balance!", 11);
+            var bhRect = balanceHintText.rectTransform;
+            bhRect.anchorMin = bhRect.anchorMax = bhRect.pivot = new Vector2(0.5f, 0);
+            bhRect.anchoredPosition = new Vector2(0, 10);
+            bhRect.sizeDelta = new Vector2(240, 18);
+            balanceHintText.alignment = TextAlignmentOptions.Center;
+            balanceHintText.color = slateLabel;
 
             // --- 6. ACTION FEEDBACK: DAMAGE TOAST ---
             var toastBox = new GameObject("DamageToastBox", typeof(RectTransform), typeof(Image));
@@ -691,9 +837,6 @@ namespace Getaway.Integration
             shieldRingBackground = CreateShieldRing("Shield Timer Ring Background", shieldOverlay.transform,
                 new Color32(8, 47, 73, 230), 1f);
             shieldRingBackground.type = Image.Type.Simple;
-            shieldRingProgress = CreateShieldRing("Shield Timer Ring Progress", shieldOverlay.transform,
-                new Color32(34, 211, 238, 255), 0f);
-            shieldRingProgress.sprite = GetShieldCircleSprite();
             shieldRingCore = CreateShieldRing("Shield Timer Ring Core", shieldOverlay.transform,
                 new Color32(8, 47, 73, 255), 1f);
             shieldRingCore.sprite = GetShieldCircleSprite();
@@ -709,6 +852,23 @@ namespace Getaway.Integration
             shieldRingLabel.fontStyle = FontStyles.Bold;
             shieldRingLabel.characterSpacing = 1f;
             shieldRingLabel.color = new Color32(103, 232, 249, 255);
+
+            // Segment TMP mengitari timer sebagai indikator yang tetap terbaca pada semua renderer.
+            const int segmentCount = 20;
+            const float segmentRadius = 44f;
+            for (int i = 0; i < segmentCount; i++)
+            {
+                float angle = (90f - i * 360f / segmentCount) * Mathf.Deg2Rad;
+                var segment = Text(shieldOverlay.transform, "●", 14);
+                PlaceBottomCenter(segment.rectTransform,
+                    new Vector2(Mathf.Cos(angle) * segmentRadius, 87f + Mathf.Sin(angle) * segmentRadius),
+                    new Vector2(18f, 18f));
+                segment.alignment = TextAlignmentOptions.Center;
+                segment.fontStyle = FontStyles.Bold;
+                segment.color = new Color32(24, 72, 88, 255);
+                segment.raycastTarget = false;
+                shieldRingSegments[i] = segment;
+            }
 
             var flash = new GameObject("Damage feedback", typeof(RectTransform), typeof(Image)); flash.transform.SetParent(hud.transform, false); damage = flash.GetComponent<Image>(); Stretch(damage.rectTransform); damage.raycastTarget = false; damage.color = Color.clear;
 
@@ -728,10 +888,10 @@ namespace Getaway.Integration
 
             foreach (var edge in shieldEdgeAccents) edge.transform.SetAsLastSibling();
             shieldRingBackground.transform.SetAsLastSibling();
-            shieldRingProgress.transform.SetAsLastSibling();
             shieldRingCore.transform.SetAsLastSibling();
             shieldTimerText.transform.SetAsLastSibling();
             shieldRingLabel.transform.SetAsLastSibling();
+            foreach (var segment in shieldRingSegments) segment.transform.SetAsLastSibling();
             shieldOverlay.SetActive(false);
         
         }
@@ -842,7 +1002,7 @@ namespace Getaway.Integration
             shadowLabel.text = title;
             shadowLabel.fontStyle = FontStyles.Bold | FontStyles.UpperCase;
             shadowLabel.characterSpacing = 4f;
-            shadowLabel.color = new Color32(0, 0, 0, 190);
+            shadowLabel.color = new Color32(0, 0, 0, 225);
 
             var label = Text(parent, title, 46);
             var rect = label.rectTransform;
@@ -852,12 +1012,23 @@ namespace Getaway.Integration
             label.characterSpacing = 4f; // Spasi huruf tegas ala judul game action
             label.color = Color.white;
 
+            // Pita latar gelap tipis di belakang subjudul kuning supaya sangat kontras & tidak tenggelam di warna gedung/langit
+            var subPill = new GameObject("SubtitleBg", typeof(RectTransform), typeof(Image));
+            subPill.transform.SetParent(parent, false);
+            var spRect = (RectTransform)subPill.transform;
+            spRect.anchorMin = new Vector2(.5f, 1); spRect.anchorMax = new Vector2(.5f, 1); spRect.pivot = new Vector2(.5f, 1);
+            spRect.sizeDelta = new Vector2(760, 32); spRect.anchoredPosition = new Vector2(0, -130);
+            var spImg = subPill.GetComponent<Image>();
+            spImg.color = new Color32(15, 23, 42, 210); // Slate-900 gelap (#0F172A)
+            spImg.raycastTarget = false;
+
             var sub = Text(parent, subtitle, 17);
             var r = sub.rectTransform;
             r.anchorMin = new Vector2(0, 1); r.anchorMax = Vector2.one; r.pivot = new Vector2(.5f, 1);
-            r.sizeDelta = new Vector2(-60, 36); r.anchoredPosition = new Vector2(0, -128);
+            r.sizeDelta = new Vector2(-60, 32); r.anchoredPosition = new Vector2(0, -130);
             sub.fontStyle = FontStyles.Bold;
-            sub.color = new Color32(245, 158, 11, 255); // Aksen kuning/oranye (#F59E0B)
+            sub.characterSpacing = 1.5f;
+            sub.color = new Color32(251, 191, 36, 255); // Kuning Emas Terang Kontras Tinggi (#FBBF24)
             return label;
         }   
         void ReadFields()
@@ -958,8 +1129,13 @@ namespace Getaway.Integration
             var phase = connected ? session.State.Value.Phase : RoundPhase.Lobby;
             bool live = connected && (phase == RoundPhase.Playing || phase == RoundPhase.Countdown);
             bool visible = !live && !IntegratedGetaway.MenuOpen;
-            main.SetActive(visible && !connected && !joining); join.SetActive(visible && !connected && joining); room.SetActive(visible && connected);
-            settings.SetActive(IntegratedGetaway.MenuOpen); hud.SetActive(live && !IntegratedGetaway.MenuOpen); status.gameObject.SetActive(visible);
+            if (connected) leaderboardOpen = false;
+            bool showMainMenu = visible && !connected && !joining && !leaderboardOpen;
+            main.SetActive(showMainMenu); join.SetActive(visible && !connected && joining); room.SetActive(visible && connected);
+            leaderboardPanel.SetActive(visible && !connected && leaderboardOpen);
+            settings.SetActive(IntegratedGetaway.MenuOpen); hud.SetActive(live && !IntegratedGetaway.MenuOpen); status.gameObject.SetActive(visible && !leaderboardOpen);
+            status.rectTransform.anchoredPosition = showMainMenu ? new Vector2(0, 145) : new Vector2(0, -315);
+            status.rectTransform.sizeDelta = showMainMenu ? new Vector2(1000, 28) : new Vector2(1000, 60);
             if (shieldOverlay != null && (!live || IntegratedGetaway.MenuOpen)) shieldOverlay.SetActive(false);
             bool idle = manager != null && !manager.IsListening && !manager.ShutdownInProgress;
             mainHost.interactable = mainClient.interactable = solo.interactable = connect.interactable = idle;
@@ -1082,13 +1258,22 @@ namespace Getaway.Integration
                     sGraphic.SetVerticesDirty();
                 }
             }
-            heading.text = phase == RoundPhase.Wrecked ? "GETAWAY ENDED" : "CREW LOBBY";
+            string headingTitle = phase == RoundPhase.Wrecked ? "GETAWAY ENDED" : "CREW LOBBY";
+            heading.text = headingTitle;
+            if (headingShadow != null) headingShadow.text = headingTitle;
             roomInstructions.text = phase == RoundPhase.Wrecked ? "SWAP ROLES OR TUNE YOUR CONTROLLERS BEFORE THE NEXT RUN" : "CHOOSE A ROLE, THEN READY UP";
+            if (resultCard != null) resultCard.SetActive(phase == RoundPhase.Wrecked);
             resultSummary.gameObject.SetActive(phase == RoundPhase.Wrecked);
             if (phase == RoundPhase.Wrecked)
             {
                 var result = session.State.Value;
-                resultSummary.text = $"{result.Defeat}\n{result.Distance:0} m / {result.Elapsed:0} seconds / {result.Score} PTS\n{result.PoliceDefeated} police defeated / {result.Hits} hits from {result.Shots} shots";
+                string defeatLabel = result.Defeat == DefeatReason.TruckDestroyed ? "TRUCK DESTROYED"
+                    : result.Defeat == DefeatReason.Captured ? "CAPTURED BY POLICE"
+                    : result.Defeat == DefeatReason.FellOff ? "CREW FELL OFF" : result.Defeat.ToString().ToUpperInvariant();
+                int finalPoints = result.Score + (int)result.Distance;
+                resultSummary.text = $"<color=#FBBF24><size=25>{defeatLabel}</size></color>\n" +
+                    $"<color=#FFFFFF>{result.Distance:0} m   |   {result.Elapsed:0} seconds   |   <color=#FBBF24>{finalPoints:N0} PTS</color></color>\n" +
+                    $"<color=#E2E8F0><size=19>{result.PoliceDefeated} police defeated   |   {result.Hits} hits from {result.Shots} shots</size></color>";
             }
             string crew = "";
             foreach (var member in IntegratedCrew.Members) if (member.IsSpawned) crew += $"{member.DisplayName.Value}: {member.Role.Value} {(member.Ready.Value ? "READY" : "NOT READY")}   ";
@@ -1195,16 +1380,20 @@ namespace Getaway.Integration
                 truckHealthStatusText.color = healthColor;
             }
 
-            if (truckHealthFill != null)
+            if (hullBlocks != null)
             {
-                ((RectTransform)truckHealthFill.transform).sizeDelta = new Vector2(hpPercentage * 245f, 0);
-                // Flash putih sesaat saat terkena damage:
                 bool isFlashing = Time.unscaledTime < damageFlashUntil;
-                truckHealthFill.color = isFlashing ? Color.white : (Color)healthColor;
+                Color activeColor = isFlashing ? Color.white : (Color)healthColor;
+                Color emptyColor = new Color32(30, 41, 59, 220); // Kotak kosong gelap (#1E293B)
+                for (int i = 0; i < hullBlocks.Length; i++)
+                {
+                    if (hullBlocks[i] != null)
+                        hullBlocks[i].color = i < state.Hull ? activeColor : emptyColor;
+                }
             }
 
             // --- 2. STATS INSTRUMEN LAINNYA ---
-            hudStats.text = $"{state.Distance:0} m       {state.Score} PTS       {state.Speed * 3.6f:0} km/h";
+            hudStats.text = $"{state.Distance:0} m       {state.Speed * 3.6f:0} km/h";
 
             // Update Police Pressure Bar:
             if (policeBarFill != null)
@@ -1239,9 +1428,15 @@ namespace Getaway.Integration
                 else if (showShieldEdges) edge.color = new Color(.05f, .78f, 1f, edgePulse);
             }
             float shieldDuration = input.Tuning != null ? input.Tuning.ShieldDurationSeconds : 8f;
-            shieldRingProgress.fillAmount = shieldDuration > 0 ? Mathf.Clamp01(state.ShieldTime / shieldDuration) : 0f;
+            float shieldProgress = shieldDuration > 0 ? Mathf.Clamp01(state.ShieldTime / shieldDuration) : 0f;
+            float segmentProgress = shieldProgress * shieldRingSegments.Length;
+            for (int i = 0; i < shieldRingSegments.Length; i++)
+            {
+                float segmentFill = Mathf.Clamp01(segmentProgress - i);
+                shieldRingSegments[i].color = Color.Lerp(new Color32(24, 72, 88, 255),
+                    new Color32(34, 211, 238, 255), segmentFill);
+            }
             shieldRingBackground.gameObject.SetActive(shieldActive);
-            shieldRingProgress.gameObject.SetActive(shieldActive);
             shieldRingCore.gameObject.SetActive(shieldActive);
             shieldRingLabel.gameObject.SetActive(shieldActive);
             shieldTimerText.text = shieldActive ? $"{state.ShieldTime:0.0}" : "";
@@ -1290,48 +1485,55 @@ namespace Getaway.Integration
                 navEstTimeText.text = estTimeString;
             }
 
-            // --- 4. PANEL CREW BALANCE (PROMINENT SHOOTER HUD) ---
+            // --- 4. PANEL CREW BALANCE (DENGAN INDIKATOR BELAH KETUPAT: TENGAH=HIJAU, KANAN=BIRU, KIRI=MERAH) ---
             if (balanceContainer != null) balanceContainer.SetActive(isShooter);
             if (isShooter && balanceBarFill != null)
             {
-                float bNorm = Mathf.Clamp01(state.Balance / 100f);
-                ((RectTransform)balanceBarFill.transform).sizeDelta = new Vector2(bNorm * 230f, 0);
+                // Posisi kemiringan komplotan di atap truk: -1 (kiri penuh) s/d 0 (tengah/balance) s/d +1 (kanan penuh)
+                float tiltNorm = Mathf.Clamp(state.RoofX / GetawayRules.RoofHalfWidth, -1f, 1f);
                 balancePercentText.text = $"{state.Balance:0}%";
 
                 Color32 bColor;
                 string bStatus;
                 string bHint;
-                if (state.Balance >= 75f)
+                if (Mathf.Abs(tiltNorm) <= 0.25f)
                 {
-                    bColor = new Color32(56, 217, 133, 255); // Hijau
+                    bColor = new Color32(46, 213, 115, 255); // Hijau saat Balance di tengah
                     bStatus = "STABLE";
                     bHint = "Maintain your balance!";
                 }
-                else if (state.Balance >= 31f)
+                else if (tiltNorm > 0.25f)
                 {
-                    bColor = new Color32(255, 194, 71, 255); // Kuning
-                    bStatus = "UNSTABLE";
-                    bHint = "Countersteer with A / D!";
+                    bColor = new Color32(56, 189, 248, 255); // Biru saat miring ke Kanan
+                    bStatus = state.Balance <= 30f ? "CRITICAL RIGHT" : "LEANING RIGHT";
+                    bHint = "Press [A] to lean left!";
                 }
                 else
                 {
-                    bColor = new Color32(255, 80, 95, 255);  // Merah
-                    bStatus = "CRITICAL";
-                    bHint = "BRACE YOURSELF! FALLING!";
+                    bColor = new Color32(255, 71, 87, 255);  // Merah saat miring ke Kiri
+                    bStatus = state.Balance <= 30f ? "CRITICAL LEFT" : "LEANING LEFT";
+                    bHint = "Press [D] to lean right!";
                 }
 
                 balanceStatusText.text = $"[ {bStatus} ]";
                 balanceStatusText.color = bColor;
                 balanceHintText.text = bHint;
-                balanceBarFill.color = (state.Balance <= 30f && Mathf.Sin(Time.unscaledTime * 12f) > 0) ? Color.white : (Color)bColor;
+                balanceBarFill.color = bColor;
+
+                if (balanceDiamond != null)
+                {
+                    // Geser belah ketupat sepanjang bar (-103px kiri s/d +103px kanan)
+                    ((RectTransform)balanceDiamond.transform).anchoredPosition = new Vector2(tiltNorm * 103f, 0f);
+                    balanceDiamond.color = bColor;
+                }
             }
 
-            // --- 5. PANEL AMMUNITION & RELOAD FEEDBACK (PROMINENT SHOOTER HUD) ---
+            // --- 5. PANEL AMMUNITION & RELOAD FEEDBACK (DI ATAS CREW BALANCE) ---
             if (ammoBox != null) ammoBox.SetActive(isShooter);
             if (isShooter && ammoMagText != null)
             {
                 ammoMagText.text = $"{state.Ammo}";
-                ammoReserveText.text = $"/ {state.Reserve} <size=12>RESERVE</size>";
+                ammoReserveText.text = $"/ {state.Reserve} <size=11>RESERVE</size>";
 
                 if (state.ReloadTime > 0)
                 {
@@ -1340,7 +1542,7 @@ namespace Getaway.Integration
                     ammoStatusBadgeText.color = new Color32(255, 194, 71, 255);
                     ammoReloadBarContainer.SetActive(true);
                     float reloadProgress = Mathf.Clamp01((1.8f - state.ReloadTime) / 1.8f);
-                    ((RectTransform)ammoReloadProgressFill.transform).sizeDelta = new Vector2(reloadProgress * 300f, 0);
+                    ((RectTransform)ammoReloadProgressFill.transform).sizeDelta = new Vector2(reloadProgress * 246f, 0);
                     ammoMagText.color = new Color(0.7f, 0.7f, 0.7f);
                 }
                 else

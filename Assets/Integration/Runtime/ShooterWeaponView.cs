@@ -63,8 +63,18 @@ namespace Getaway.Integration
             foreach(var mesh in temporaryMeshes)Release(mesh);temporaryMeshes.Clear();
             model=MeshObject("First-person carbine",transform,weaponMesh,palette);
             Muzzle=new GameObject("View muzzle").transform;Muzzle.SetParent(model,false);Muzzle.localPosition=new Vector3(0,.025f,.74f);
-            flashMesh=MakeFlash();flashMaterial=new Material(Shader.Find("Universal Render Pipeline/Unlit")){name="Muzzle flash",color=new Color(1,.8f,.25f)};
-            flash=MeshObject("Muzzle flash",Muzzle,flashMesh,new[]{flashMaterial});flash.gameObject.SetActive(false);
+            flashMesh=MakeFlash();
+            // URP Unlit may be stripped because this material is created at runtime.
+            // URP Lit is already used by the weapon palette and remains available in builds.
+            var flashShader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Universal Render Pipeline/Lit")??Shader.Find("Standard");
+            if(flashShader!=null)
+            {
+                flashMaterial=new Material(flashShader){name="Muzzle flash",color=new Color(1,.8f,.25f)};
+                if(flashMaterial.HasProperty("_EmissionColor"))
+                {flashMaterial.EnableKeyword("_EMISSION");flashMaterial.SetColor("_EmissionColor",new Color(1,.55f,.12f)*3);}
+            }
+            else Debug.LogError("No supported shader was included for the shooter muzzle flash.");
+            if(flashMaterial!=null){flash=MeshObject("Muzzle flash",Muzzle,flashMesh,new[]{flashMaterial});flash.gameObject.SetActive(false);}
             model.gameObject.SetActive(false);
         }
         static Material MakeMaterial(string name,Color color)
@@ -90,7 +100,7 @@ namespace Getaway.Integration
         public void Fire(){recoil=Mathf.Min(1,recoil+.8f);flashTime=.045f;}
         public void Pose(bool visible,bool aiming,float reload,float yaw,float pitch,float dt,Vector3 aimPointLocal=default)
         {
-            Initialize();bool snap=!posed || (visible && !Visible);Visible=visible;model.gameObject.SetActive(visible);
+            Initialize();if(model==null)return;bool snap=!posed || (visible && !Visible);Visible=visible;model.gameObject.SetActive(visible);
             if(!posed || !visible){lastYaw=yaw;lastPitch=pitch;posed=true;}
             recoil=Mathf.MoveTowards(recoil,0,dt*7);flashTime=Mathf.Max(0,flashTime-dt);
             float dx=Mathf.Clamp(Mathf.DeltaAngle(lastYaw,yaw),-8,8),dy=Mathf.Clamp(pitch-lastPitch,-8,8);lastYaw=yaw;lastPitch=pitch;
@@ -110,7 +120,7 @@ namespace Getaway.Integration
             float blend=aimBlend*aimBlend*(3-2*aimBlend);
             model.localPosition=Vector3.Lerp(hipPosition,sightPosition,blend);
             model.localRotation=Quaternion.Slerp(hipRotation,sightRotation,blend);
-            flash.gameObject.SetActive(visible && flashTime>0);flash.localScale=Vector3.one*(.7f+flashTime*8);
+            if(flash!=null){flash.gameObject.SetActive(visible && flashTime>0);flash.localScale=Vector3.one*(.7f+flashTime*8);}
         }
         void OnDestroy()
         {
